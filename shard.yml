@@ -5,10 +5,14 @@ license: MIT
 description: Immutable graphics resources and value descriptions, independent of native backends
 dependencies:
   garnet-jobs:
-    path: ../jobs
+    github: garnet-engine/jobs
+    branch: main
   garnet-content:
-    path: ../content
+    github: garnet-engine/content
+    branch: main
   garnet-math:
-    path: ../math
+    github: garnet-engine/math
+    branch: main
   garnet-color:
-    path: ../color
+    github: garnet-engine/color
+    branch: main
