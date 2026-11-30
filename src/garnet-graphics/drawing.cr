@@ -1,0 +1,908 @@
+module Garnet::Graphics
+  enum MaskMode
+    Alpha
+    Luminance
+    LuminanceSRGB
+  end
+
+  struct CoverageMask
+    getter texture : Texture
+    getter mode : MaskMode
+    getter? inverted : Bool
+
+    def initialize(@texture, @mode = MaskMode::Alpha, @inverted = false)
+    end
+
+    def shader_mode : Float32
+      return inverted? ? 6_f32 : 5_f32 if mode.luminance_srgb?
+      (1 + (mode.luminance? ? 1 : 0) + (inverted? ? 2 : 0)).to_f32
+    end
+  end
+
+  # Immutable geometry producer. Optional modules can provide primitives without
+  # introducing a dependency from graphics to their own data types.
+  abstract class Primitive
+    abstract def each_draw(&block : Draw ->)
+
+    def each_draw(tolerance : Float64, &block : Draw ->)
+      each_draw(&block)
+    end
+
+    # Optional preparation context for geometry specified in output pixel units.
+    # Returned mesh positions and paint coordinates remain primitive-local.
+    def each_draw(tolerance : Float64, local_to_pixels : Garnet::Math::Mat4, &block : Draw ->)
+      each_draw(tolerance, &block)
+    end
+
+    # :nodoc:
+    # Reports whether this primitive samples an HDR texture.
+    def hdr_source? : Bool
+      false
+    end
+  end
+
+  class MeshPrimitive < Primitive
+    def initialize(@draw : Draw)
+    end
+
+    # :nodoc:
+    # Reports whether this primitive draws *mesh* with *material*. Only
+    # meaningful for primitives built by `Recorder#draw_mesh`, whose draw
+    # otherwise has default settings.
+    def same_mesh?(mesh : Mesh, material : Material) : Bool
+      @draw.mesh == mesh && @draw.material == material
+    end
+
+    # :nodoc:
+    def hdr_source? : Bool
+      @draw.material.region.texture.resource.info.format.hdr?
+    end
+
+    def each_draw(&block : Draw ->)
+      block.call(@draw)
+    end
+  end
+
+  # An opaque rectangle used as clip geometry. Keeping its dimensions lets
+  # renderers use hardware clipping when the transform preserves the axes.
+  class RectangleClip < MeshPrimitive
+    getter width : Float32, height : Float32
+
+    def initialize(@width, @height)
+      super(Draw.new(Drawing::QUAD, Material.new(TextureRegion.new(Drawing.white)),
+        Garnet::Math::Mat4.identity.scale(width, height)))
+    end
+  end
+
+  abstract class DrawingOp
+  end
+
+  class PrimitiveOp < DrawingOp
+    getter primitive : Primitive
+    getter transform : Garnet::Math::Mat4
+
+    def initialize(@primitive, @transform = Garnet::Math::Mat4.identity)
+    end
+  end
+
+  class LayerOp < DrawingOp
+    getter content : Drawing
+    getter mask : Drawing?
+    getter opacity : Float32
+    getter mask_mode : MaskMode
+    getter? inverted : Bool
+
+    def initialize(@content, @opacity = 1_f32, @mask = nil, @mask_mode = MaskMode::Alpha, @inverted = false)
+      raise ArgumentError.new("Opacity must be finite and within 0..1") unless opacity.finite? && (0_f32..1_f32).includes?(opacity)
+    end
+  end
+
+  class RectangleClipOp < DrawingOp
+    getter content : Drawing, rectangle : RectangleClip, transform : Garnet::Math::Mat4
+
+    def initialize(@content, @rectangle, @transform)
+    end
+
+    def mask : Drawing
+      Drawing.adopt([PrimitiveOp.new(rectangle, transform).as(DrawingOp)])
+    end
+  end
+
+  class PictureOp < DrawingOp
+    getter content : Drawing
+    getter transform : Garnet::Math::Mat4
+
+    def initialize(@content, @transform = Garnet::Math::Mat4.identity)
+    end
+  end
+
+  # Stores an ordered snapshot of drawing operations for rendering or composition.
+  class Drawing
+    include Indexable(DrawingOp)
+    @operations : Array(DrawingOp)
+
+    # Copies *operations* in enumeration order.
+    def initialize(operations : Enumerable(DrawingOp))
+      @operations = operations.to_a.dup
+    end
+
+    private def initialize(*, adopt operations : Array(DrawingOp))
+      @operations = operations
+    end
+
+    # :nodoc:
+    # Wraps *operations* without copying them. The caller hands the array
+    # over and must never modify it again, because the drawing may already
+    # be in use by a render thread.
+    def self.adopt(operations : Array(DrawingOp)) : Drawing
+      new(adopt: operations)
+    end
+
+    # Returns the number of top-level operations.
+    def size : Int32
+      @operations.size
+    end
+
+    # Returns the operation at *index* for `Indexable`.
+    def unsafe_fetch(index : Int)
+      @operations[index]
+    end
+
+    # Yields a recorder and returns a drawing containing the recorded operations.
+    def self.record(&block : Recorder ->) : Drawing
+      recorder = Recorder.new
+      yield recorder
+      recorder.take
+    end
+
+    # Creates a unit quad mesh with matching normalized UV coordinates.
+    def self.quad : Mesh
+      Mesh.new(Stream(Float32).new([0_f32, 0_f32, 0_f32, 1_f32, 1_f32, 0_f32, 1_f32, 1_f32]),
+        Stream(Float32).new([0_f32, 0_f32, 0_f32, 1_f32, 1_f32, 0_f32, 1_f32, 1_f32]),
+        Stream(UInt32).new([0_u32, 1_u32, 2_u32, 2_u32, 1_u32, 3_u32]))
+    end
+
+    WHITE = Texture.new(Image.new(1, 1, Bytes[255, 255, 255, 255]))
+    QUAD  = quad
+
+    # Returns the shared opaque white texture used for untextured draws.
+    def self.white : Texture
+      WHITE
+    end
+  end
+
+  # Builds a `Drawing` from primitives, nested drawings, and compositing layers.
+  #
+  # Each recorded operation captures the current transform. Use `#save` to
+  # scope transform changes while retaining the operations recorded in its block.
+  class Recorder
+    @operations = [] of DrawingOp
+    @transform : Garnet::Math::Mat4 = Garnet::Math::Mat4.identity
+    # The most recent `#draw_mesh` primitive, reused while mesh and material
+    # repeat. Primitives are immutable, so sharing one between operations
+    # (and frames) is safe.
+    @last_mesh : MeshPrimitive? = nil
+
+    # Returns a snapshot of the currently recorded operations.
+    def finish : Drawing
+      Drawing.new(@operations)
+    end
+
+    # :nodoc:
+    # Returns the recorded operations as a drawing without copying them and
+    # starts a new, empty list. Used when the recorder is about to be dropped.
+    def take : Drawing
+      drawing = Drawing.adopt(@operations)
+      @operations = [] of DrawingOp
+      drawing
+    end
+
+    # :nodoc:
+    # Records the block into a separate operation list under a saved
+    # transform and returns it as a drawing. The outer list is restored.
+    def group(&) : Drawing
+      parent = @operations
+      @operations = [] of DrawingOp
+      begin
+        save { yield }
+        Drawing.adopt(@operations)
+      ensure
+        @operations = parent
+      end
+    end
+
+    # Records *primitive* with the current transform.
+    def draw(primitive : Primitive)
+      @operations << PrimitiveOp.new(primitive, @transform)
+    end
+
+    # Composes *content* as a nested drawing under the current transform.
+    def draw(content : Drawing)
+      @operations << PictureOp.new(content, @transform)
+    end
+
+    # Records *content* to use as the pattern source for *primitive*.
+    #
+    # *target* defines the pattern's intermediate rendering extent and *mapping*
+    # optionally maps primitive coordinates into the pattern.
+    def draw_pattern(content : Drawing, target : RenderTarget, primitive : Primitive, mapping : PatternMapping? = nil)
+      @operations << PatternOp.new(content, target, primitive, mapping, @transform)
+    end
+
+    # Records *mesh* using *material* and the current transform.
+    def draw_mesh(mesh : Mesh, material : Material)
+      primitive = @last_mesh
+      unless primitive && primitive.same_mesh?(mesh, material)
+        primitive = @last_mesh = MeshPrimitive.new(Draw.new(mesh, material))
+      end
+      draw(primitive)
+    end
+
+    # Draws *region* from the local origin with *width* and *height* in drawing units.
+    def draw_image(region : TextureRegion, width : Number, height : Number)
+      save do
+        scale(width, height)
+        draw_mesh(Drawing::QUAD, Material.new(region))
+      end
+    end
+
+    # Postmultiplies the current transform by *matrix* for subsequent operations.
+    def transform(matrix : Garnet::Math::Mat4)
+      @transform = @transform * matrix
+    end
+
+    # Appends a translation by *x* and *y* in local drawing units.
+    def translate(x : Number, y : Number)
+      transform(Garnet::Math::Mat4.identity.translate(x, y))
+    end
+
+    # Appends a translation by *offset* in local drawing units.
+    def translate(offset : Garnet::Math::Vec2)
+      translate(offset.x, offset.y)
+    end
+
+    # Appends scaling by the dimensionless factors *x* and *y*.
+    def scale(x : Number, y : Number)
+      transform(Garnet::Math::Mat4.identity.scale(x, y))
+    end
+
+    # Appends uniform scaling by *factor*.
+    def scale(factor : Number)
+      scale(factor, factor)
+    end
+
+    # Appends scaling by the per-axis *factors*.
+    def scale(factors : Garnet::Math::Vec2)
+      scale(factors.x, factors.y)
+    end
+
+    # Appends a rotation about the local Z axis through *radians*.
+    def rotate(radians : Number)
+      transform(Garnet::Math::Mat4.identity.rotate_z(radians))
+    end
+
+    # Restores the previous transform after yielding, even if the block raises.
+    def save(&)
+      previous = @transform
+      begin
+        yield
+      ensure
+        @transform = previous
+      end
+    end
+
+    # Records a group and composites it with *opacity* and an optional *mask*.
+    #
+    # *mask_mode* controls how coverage is sampled. *inverted* reverses the sampled coverage.
+    def layer(opacity : Number = 1_f32, mask : Drawing? = nil, mask_mode : MaskMode = MaskMode::Alpha, inverted = false, &)
+      content = group { yield }
+      @operations << LayerOp.new(content, opacity.to_f32, mask, mask_mode, inverted)
+    end
+  end
+
+  # Plans shared drawing and compositing passes for concrete renderer backends.
+  #
+  # `Drawing` operations use top-left user coordinates. Legacy `Draw` arrays use
+  # clip coordinates. The backend owns draw execution and mask sampling.
+  module DrawingRenderer
+    # Uploads *mesh* streams to the cache used by 3D draws and returns the mesh descriptor.
+    def prepare(mesh : Mesh3D) : Mesh3D
+      check
+      render_scope do
+        upload(mesh.positions, @floats)
+        upload(mesh.indices, @indices)
+        mesh.uvs.try { |stream| upload(stream, @floats) }
+        mesh.normals.try { |stream| upload(stream, @floats) }
+        mesh.colors.try { |stream| upload(stream, @floats) }
+      end
+      mesh
+    end
+
+    # Renders a 3D *frame* and returns the color texture for its target.
+    #
+    # The renderer may recycle that target when used again. Use a distinct target
+    # when subsequent rendering must preserve a previous result.
+    def render(frame : Frame3D) : Texture
+      render_scope do
+        mark = transient_targets.checkpoint
+        begin
+          image = render_scene_3d(frame)
+          if (outline = frame.outline) && (mask = frame.outline_mask)
+            outline_3d(image, render_transient_3d(mask), frame.target, outline)
+          else
+            image
+          end
+        ensure
+          transient_targets.release_since(mark)
+        end
+      end
+    end
+
+    private def render_transient_3d(frame : Frame3D) : Texture
+      mark = transient_targets.checkpoint
+      output = nil.as(Texture?)
+      begin
+        image = render_scene_3d_transient(frame)
+        output = if (outline = frame.outline) && (mask = frame.outline_mask)
+                   outline_3d(image, render_transient_3d(mask), frame.target, outline, scratch: true)
+                 else
+                   image
+                 end
+        output
+      ensure
+        transient_targets.release_since(mark, keep: output)
+      end
+    end
+
+    private def supports_transient_3d? : Bool
+      false
+    end
+
+    private def render_scene_3d(frame : Frame3D) : Texture
+      raise ArgumentError.new("This renderer does not support 3D frames")
+    end
+
+    private def render_scene_3d_into(frame : Frame3D, destination : Texture?) : Texture
+      render_scene_3d(frame)
+    end
+
+    private def render_scene_3d_transient(frame : Frame3D) : Texture
+      return render_scene_3d(frame) unless supports_transient_3d?
+      created = false
+      output = transient_targets.acquire(frame.target) do
+        created = true
+        render_scene_3d_into(frame, nil)
+      end
+      render_scene_3d_into(frame, output) unless created
+      output
+    end
+
+    private def render_shadow_3d(shadow : Shadow3D) : Texture
+      faces = shadow.frames
+      return render_transient_3d(faces.first) if faces.size == 1
+      tile = shadow.target
+      if shadow.cascaded?
+        target = RenderTarget.new(faces.size * tile.width, tile.height)
+        images = faces.map { |face| render_transient_3d(face) }
+        atlas = Drawing.record do |canvas|
+          images.each_with_index do |image, slot|
+            canvas.save do
+              canvas.translate((slot * tile.width).to_f32, 0_f32)
+              canvas.draw_image(TextureRegion.new(image), tile.width.to_f32, tile.height.to_f32)
+            end
+          end
+        end
+        return render_content(atlas, target, 1, true)
+      end
+      target = RenderTarget.new(3 * tile.width, 2 * tile.height)
+      images = faces.map { |face| render_transient_3d(face) }
+      atlas = Drawing.record do |canvas|
+        images.each_with_index do |image, slot|
+          canvas.save do
+            canvas.translate((slot % 3 * tile.width).to_f32, (slot // 3 * tile.height).to_f32)
+            canvas.draw_image(TextureRegion.new(image), tile.width.to_f32, tile.height.to_f32)
+          end
+        end
+      end
+      render_content(atlas, target, 1, true)
+    end
+
+    EMPTY_SHADOW_FIELDS = Array(Float32).new(Environment3D::MAX_LIGHTS * 24, 0_f32)
+    EMPTY_CASCADES      = Array(Float32).new(60, 0_f32)
+
+    private def shadow_inputs_3d(frame : Frame3D) : Tuple(Texture, Array(Float32), Array(Float32))
+      shadows = frame.shadows
+      if shadows.empty?
+        if settings = frame.shadow
+          cascades = settings.cascaded? ? settings.cascade_uniforms : EMPTY_CASCADES
+          return {render_shadow_3d(settings), EMPTY_SHADOW_FIELDS, cascades}
+        end
+        return {Drawing.white, EMPTY_SHADOW_FIELDS, EMPTY_CASCADES}
+      end
+      fields = Array(Float32).new(Environment3D::MAX_LIGHTS * 24, 0_f32)
+      cascades = EMPTY_CASCADES
+
+      maps = shadows.map { |bound| {bound, render_shadow_3d(bound.settings)} }
+      rows = maps.each_slice(2).to_a
+      width = rows.max_of { |row| row.sum { |entry| entry[1].width } }
+      height = rows.sum { |row| row.max_of { |entry| entry[1].height } }
+      target = RenderTarget.new(width, height)
+      atlas = Drawing.record do |canvas|
+        y = 0
+        rows.each do |row|
+          x = 0
+          row.each do |bound, texture|
+            canvas.save do
+              canvas.translate(x.to_f32, y.to_f32)
+              canvas.draw_image(TextureRegion.new(texture), texture.width.to_f32, texture.height.to_f32)
+            end
+            offset = bound.light_index * 24
+            settings = bound.settings
+            rect = StaticArray[x.to_f32 / width, y.to_f32 / height, texture.width.to_f32 / width, texture.height.to_f32 / height]
+            fields[offset, 16] = settings.shader_transform.to_a
+            fields[offset + 16, 4] = rect.to_a
+            fields[offset + 20, 4] = [settings.bias, settings.strength, settings.shader_mode, 0_f32]
+            cascades = settings.cascade_uniforms(rect) if settings.cascaded?
+            x += texture.width
+          end
+          y += row.max_of { |entry| entry[1].height }
+        end
+      end
+      {render_content(atlas, target, 1, true), fields, cascades}
+    end
+
+    private def outline_3d(image : Texture, mask : Texture, target : RenderTarget, style : Outline3D, *, scratch : Bool = false) : Texture
+      width, height = target.width.to_f32, target.height.to_f32
+      stencil = Drawing.record { |canvas| canvas.draw_image(TextureRegion.new(mask), width, height) }
+      soft = Drawing.record do |canvas|
+        canvas.effects(EffectChain.new([style.blur] of ImageEffect)) { canvas.draw(stencil) }
+      end
+      result = Drawing.record do |canvas|
+        canvas.draw_image(TextureRegion.new(image), width, height)
+        canvas.layer(mask: stencil, mask_mode: MaskMode::Luminance, inverted: true) do
+          canvas.layer(mask: soft, mask_mode: MaskMode::Luminance) do
+            canvas.scale(width, height)
+            canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(Drawing.white), tint: style.color))
+          end
+        end
+      end
+      render_content(result, target, 1, scratch)
+    end
+
+    private def resolve_draws_3d(draws : Enumerable(Draw3D)) : Enumerable(Draw3D)
+      # Nothing to render first: pass the list (a frame, usually) on rather
+      # than copy every draw.
+      return draws if draws.none?(&.surface)
+      draws.map do |draw|
+        if surface = draw.surface
+          texture = render_content(surface.drawing, surface.target, 2, true)
+          Draw3D.new(draw.mesh, draw.transform, material: draw.material.with_texture(texture), skin: draw.skin, highlighted: draw.highlighted?)
+        else
+          draw
+        end
+      end
+    end
+
+    @__render_storage_depth = 0
+
+    private def render_storage_active? : Bool
+      @__render_storage_depth > 0
+    end
+
+    private def maintain_render_storage : Nil
+    end
+
+    private def render_scope(&)
+      @__render_storage_depth += 1
+      begin
+        yield
+      ensure
+        @__render_storage_depth -= 1
+        maintain_render_storage unless render_storage_active?
+      end
+    end
+
+    private def transient_targets : TransientTargets
+      @__transient_targets ||= TransientTargets.new(->(texture : Texture) { destroy_transient(texture) })
+    end
+
+    def transient_allocations : UInt64
+      transient_targets.allocations
+    end
+
+    def transient_active_bytes : Int64
+      transient_targets.active_bytes
+    end
+
+    def transient_peak_active_bytes : Int64
+      transient_targets.peak_active_bytes
+    end
+
+    def transient_reuses : UInt64
+      transient_targets.reuses
+    end
+
+    def transient_active_limit : Int64
+      transient_targets.active_limit
+    end
+
+    def transient_idle_bytes : Int64
+      transient_targets.idle_bytes
+    end
+
+    def transient_idle_budget : Int64
+      transient_targets.idle_budget
+    end
+
+    def transient_idle_budget=(bytes : Int64)
+      check
+      transient_targets.idle_budget = bytes
+    end
+
+    def transient_active_limit=(bytes : Int64)
+      check
+      transient_targets.active_limit = bytes
+    end
+
+    private def clear_transient_targets
+      @__transient_targets.try(&.clear)
+    end
+
+    private def render_transient(draws : Enumerable(Draw), target : RenderTarget) : Texture
+      created = false
+      output = transient_targets.acquire(target) do
+        created = true
+        render_into(draws, target, nil)
+      end
+      render_into(draws, target, output) unless created
+      output
+    end
+
+    def render(drawing : Drawing, target : RenderTarget, samples : Int32 = 2) : Texture
+      check
+      render_scope { render_content(drawing, target, samples, false) }
+    end
+
+    private def render_content(drawing : Drawing, target : RenderTarget, samples : Int32, scratch : Bool) : Texture
+      raise ArgumentError.new("Drawing samples must be 1 or 2") unless samples == 1 || samples == 2
+      mark = transient_targets.checkpoint
+      output = nil.as(Texture?)
+      begin
+        internal = RenderTarget.new(target.width * samples, target.height * samples, format: target.format)
+        projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / target.width, -2_f32 / target.height)
+        result = render_drawing_pass(drawing, internal, projection, samples.to_f32, scratch || samples > 1)
+        output = if samples == 1
+                   result
+                 elsif scratch
+                   render_transient([surface_draw(result)], target)
+                 else
+                   render([surface_draw(result)], target)
+                 end
+        output
+      ensure
+        transient_targets.release_since(mark, keep: scratch ? output : nil)
+      end
+    end
+
+    private def surface_draw(texture : Texture, opacity = 1_f32, mask : CoverageMask? = nil) : Draw
+      material = Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear), Garnet::Color.new(1_f32, 1_f32, 1_f32, opacity), mask)
+      Draw.new(Drawing::QUAD, material, Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32, -2_f32))
+    end
+
+    private def effect_draw(texture : Texture, effect : ImageEffect) : Draw
+      draw = surface_draw(texture)
+      draw.material = Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear), effect: effect)
+      draw
+    end
+
+    @__draw_lists : Array(Array(Draw))?
+
+    private def acquire_draw_list : Array(Draw)
+      list = (@__draw_lists ||= [] of Array(Draw)).pop? || [] of Draw
+      list.clear
+      list
+    end
+
+    private def release_draw_list(list : Array(Draw)) : Nil
+      list.clear
+      (@__draw_lists ||= [] of Array(Draw)) << list
+    end
+
+    private def render_drawing_pass(drawing : Drawing, target : RenderTarget, projection : Garnet::Math::Mat4, pixel_scale : Float32 = 1_f32, scratch = true) : Texture
+      mark = transient_targets.checkpoint
+      output = nil.as(Texture?)
+      draws = acquire_draw_list
+      begin
+        append_drawing(drawing, target, projection, draws, pixel_scale, mark)
+        output = scratch ? render_transient(draws, target) : render(draws, target)
+        output
+      ensure
+        release_draw_list(draws)
+        transient_targets.release_since(mark, keep: scratch ? output : nil)
+      end
+    end
+
+    private def collapse_segment(draws : Array(Draw), target : RenderTarget, mark : Int32)
+      result = render_transient(draws, target)
+      transient_targets.release_since(mark, keep: result)
+      draws.clear
+      draws << surface_draw(result)
+    end
+
+    private def displacement_uv(vector : DisplacementVector, drawing_units : Bool, projection : Garnet::Math::Mat4, target : RenderTarget, pixel_scale : Float32) : DisplacementVector
+      if drawing_units
+        origin = projection.transform(0_f32, 0_f32)
+        point = projection.transform(vector.x, vector.y)
+        DisplacementVector.new((point[0] - origin[0]) * 0.5_f32, (origin[1] - point[1]) * 0.5_f32)
+      else
+        DisplacementVector.new(vector.x * (pixel_scale / target.width), vector.y * (pixel_scale / target.height))
+      end
+    end
+
+    private def supports_drawing_scissor? : Bool
+      false
+    end
+
+    private def append_rectangle_clip(operation : RectangleClipOp, target : RenderTarget, projection : Garnet::Math::Mat4,
+                                      draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      scissor = if supports_drawing_scissor?
+                  DrawingScissor.from_rectangle(operation.rectangle, projection * operation.transform, target)
+                end
+      unless scissor
+        content = render_drawing_pass(operation.content, target, projection, pixel_scale)
+        mask = CoverageMask.new(render_drawing_pass(operation.mask, target, projection, pixel_scale))
+        draws << surface_draw(content, mask: mask)
+        collapse_segment(draws, target, mark)
+        return
+      end
+      return if scissor.empty?
+
+      # Process the subtree in its own segment so advanced compositing sees
+      # the same transparent backdrop as a masked layer and retains any
+      # offscreen inputs it needs until the parent pass consumes the draws.
+      local = [] of Draw
+      local_mark = transient_targets.checkpoint
+      append_drawing(operation.content, target, projection, local, pixel_scale, local_mark)
+      collapse_segment(local, target, local_mark) unless local.all?(&.blend.source_over?)
+      local.each do |draw|
+        clip = draw.drawing_scissor.try(&.intersect(scissor)) || scissor
+        next if clip.empty?
+        draw.drawing_scissor = clip
+        draws << draw
+      end
+    end
+
+    private def append_drawing(drawing : Drawing, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32)
+      drawing.each do |operation|
+        case operation
+        when PrimitiveOp
+          matrix = projection * operation.transform
+          origin = matrix.transform(0_f32, 0_f32)
+          xaxis = matrix.transform(1_f32, 0_f32)
+          yaxis = matrix.transform(0_f32, 1_f32)
+          scale = {((xaxis[0] - origin[0])*target.width/2).abs + ((xaxis[1] - origin[1])*target.height/2).abs,
+                   ((yaxis[0] - origin[0])*target.width/2).abs + ((yaxis[1] - origin[1])*target.height/2).abs, 0.0001_f32}.max
+          pixels = Garnet::Math::Mat4.identity.scale(target.width.to_f32/(2*pixel_scale), -target.height.to_f32/(2*pixel_scale)).translate(1_f32, -1_f32) * matrix
+          operation.primitive.each_draw(0.25 / scale, pixels) do |draw|
+            draw.transform = projection * operation.transform * draw.transform
+            draws << draw
+          end
+        when PatternOp
+          texture = render_content(operation.content, operation.target, 2, true)
+          pattern = ImagePattern.new(TextureRegion.new(texture), operation.mapping)
+          painted = PatternPrimitive.new(operation.primitive, pattern)
+          append_drawing(Drawing.new([PrimitiveOp.new(painted, operation.transform).as(DrawingOp)]), target, projection, draws, pixel_scale, mark)
+          collapse_segment(draws, target, mark)
+        when PictureOp
+          append_drawing(operation.content, target, projection * operation.transform, draws, pixel_scale, mark)
+        when RectangleClipOp
+          append_rectangle_clip(operation, target, projection, draws, pixel_scale, mark)
+        when SurfaceOp
+          texture = render_content(operation.content, operation.target, 2, true)
+          draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
+          collapse_segment(draws, target, mark)
+        when View3DOp
+          frame = operation.frame
+          if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
+            refl_draws = frame.reject { |d| d.material.receives_planar_reflection? || d.material.alpha.translucent? }
+            refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format)
+            refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
+            refl_tex = render_transient_3d(refl_frame)
+            frame = frame.with_reflection_texture(refl_tex)
+          end
+          texture = render_transient_3d(frame)
+          draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
+          collapse_segment(draws, target, mark)
+        when BlendOp
+          content = render_drawing_pass(operation.content, target, projection, pixel_scale)
+          if operation.mode.normal?
+            draws << surface_draw(content)
+            collapse_segment(draws, target, mark)
+          else
+            backdrop = render_transient(draws, target)
+            combined = render_transient([effect_draw(content, BlendPass.new(backdrop, operation.mode))], target)
+            transient_targets.release_since(mark, keep: combined)
+            draws.clear
+            draws << surface_draw(combined)
+          end
+        when DisplacementOp
+          map = render_drawing_pass(operation.map, target, projection, pixel_scale)
+          backdrop = render_transient(draws, target)
+          red = displacement_uv(operation.red, operation.drawing_units?, projection, target, pixel_scale)
+          green = displacement_uv(operation.green, operation.drawing_units?, projection, target, pixel_scale)
+          pass = DisplacementPass.new(backdrop, red, green)
+          combined = render_transient([effect_draw(map, pass)], target)
+          transient_targets.release_since(mark, keep: combined)
+          draws.clear
+          draws << surface_draw(combined)
+        when EffectsOp
+          effect_mark = transient_targets.checkpoint
+          effects = operation.chain.effects
+          work_target = if target.format.hdr? || (effects.any? { |e| e.is_a?(Bloom) || e.is_a?(ToneMap) || e.is_a?(DepthOfField) || e.is_a?(DepthOfField3D) } && drawing_uses_hdr?(operation.content))
+                          RenderTarget.new(target.width, target.height, format: ColorFormat::RGBA16F)
+                        else
+                          target
+                        end
+          content = render_drawing_pass(operation.content, work_target, projection, pixel_scale)
+          # Wide blurs run on a smaller copy (see `blur_reduction`); what
+          # follows in the chain stays at that size, and the result is
+          # stretched back over the target when it's laid down.
+          reduction = 1
+          effects.each do |effect|
+            case effect
+            when GaussianBlur
+              sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
+              wanted = blur_reduction({sigma_x, sigma_y}.min, work_target)
+              while reduction < wanted
+                reduction *= 2
+                content = render_transient([surface_draw(content)], reduced(work_target, reduction))
+              end
+              small = reduced(work_target, reduction)
+              if sigma_x > 0
+                content = render_transient([effect_draw(content, BlurPass.new(sigma_x / reduction, true))], small)
+              end
+              if sigma_y > 0
+                content = render_transient([effect_draw(content, BlurPass.new(sigma_y / reduction, false))], small)
+              end
+            when ColorMatrix
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            when Bloom
+              content = apply_bloom(content, reduced(work_target, reduction), effect)
+            when DepthOfField
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            when DepthOfField3D
+              depth_tex = render_transient_3d(effect.frame.depth_frame)
+              resolved = DepthOfField.new(depth_tex, focus_distance: effect.focus_distance,
+                focus_range: effect.focus_range, near: effect.near, far: effect.far,
+                near_radius: effect.near_radius, far_radius: effect.far_radius,
+                orthographic: effect.orthographic?)
+              content = render_transient([effect_draw(content, resolved)], reduced(work_target, reduction))
+            when Vignette
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+            when ToneMap
+              sdr_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8)
+              content = render_transient([effect_draw(content, effect)], reduced(sdr_target, reduction))
+              work_target = sdr_target
+            when Antialias
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            when ColorLUT
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+            else
+              raise ArgumentError.new("Unsupported image effect #{effect.class}")
+            end
+            transient_targets.release_since(effect_mark, keep: content)
+          end
+          draws << surface_draw(content)
+          collapse_segment(draws, target, mark)
+        when LayerOp
+          next if operation.opacity == 0
+          if operation.opacity == 1 && operation.mask.nil?
+            append_drawing(operation.content, target, projection, draws, pixel_scale, mark)
+          else
+            content = render_drawing_pass(operation.content, target, projection, pixel_scale)
+            mask = operation.mask.try { |source| CoverageMask.new(render_drawing_pass(source, target, projection, pixel_scale), operation.mask_mode, operation.inverted?) }
+            draws << surface_draw(content, operation.opacity, mask)
+            collapse_segment(draws, target, mark)
+          end
+        else
+          raise ArgumentError.new("Unsupported drawing operation #{operation.class}")
+        end
+      end
+    end
+
+    private def drawing_uses_hdr?(drawing : Drawing) : Bool
+      drawing.any? do |operation|
+        case operation
+        when View3DOp        then operation.frame.target.format.hdr?
+        when PrimitiveOp     then operation.primitive.hdr_source?
+        when PictureOp       then drawing_uses_hdr?(operation.content)
+        when LayerOp         then drawing_uses_hdr?(operation.content)
+        when RectangleClipOp then drawing_uses_hdr?(operation.content)
+        when BlendOp         then drawing_uses_hdr?(operation.content)
+        when EffectsOp       then drawing_uses_hdr?(operation.content)
+        else                      false
+        end
+      end
+    end
+
+    private def apply_bloom(content : Texture, target : RenderTarget, bloom : Bloom) : Texture
+      return content if bloom.intensity == 0_f32
+      bloom_mark = transient_targets.checkpoint
+      result = content
+      begin
+        # Extract luminance above threshold at full resolution so small bright
+        # highlights aren't diluted before thresholding.
+        bright = render_transient([effect_draw(content, BloomExtractPass.new(bloom.threshold, bloom.knee))], target)
+        mips = [] of Texture
+        current = bright
+        mip_w, mip_h = target.width, target.height
+        bloom.levels.times do |level|
+          next_w = {mip_w // 2, 1}.max
+          next_h = {mip_h // 2, 1}.max
+          break if level > 0 && next_w == mip_w && next_h == mip_h
+          mip_w, mip_h = next_w, next_h
+          mip_target = RenderTarget.new(mip_w, mip_h, format: target.format)
+          down = render_transient([surface_draw(current)], mip_target)
+          horiz = render_transient([effect_draw(down, BlurPass.new(bloom.radius, true))], mip_target)
+          blurred = render_transient([effect_draw(horiz, BlurPass.new(bloom.radius, false))], mip_target)
+          mips << blurred
+          current = blurred
+        end
+        accum = mips.last
+        (mips.size - 2).downto(0) do |i|
+          level_tex = mips[i]
+          level_target = RenderTarget.new(level_tex.width, level_tex.height, format: target.format)
+          accum = render_transient([effect_draw(level_tex, BloomCombinePass.new(accum, 1_f32))], level_target)
+        end
+        result = render_transient([effect_draw(content, BloomCombinePass.new(accum, bloom.intensity / mips.size))], target)
+        result
+      ensure
+        transient_targets.release_since(bloom_mark, keep: result)
+      end
+    end
+
+    # Blurs wider than this many pixels run at reduced resolution: a wide
+    # Gaussian has nothing fine left in it, and its cost grows with both the
+    # pixels and the taps per pixel.
+    REDUCE_BLUR_ABOVE = 8_f32
+
+    # How many times smaller (a power of two, up to 8) to run a blur of
+    # `sigma` pixels: it keeps at least 4 pixels of sigma at that size.
+    private def blur_reduction(sigma : Float32, target : RenderTarget) : Int32
+      return 1 unless sigma > REDUCE_BLUR_ABOVE
+      factor = 1
+      while factor < 8 && sigma / (factor * 2) >= 4 && target.width >= factor * 4 && target.height >= factor * 4
+        factor *= 2
+      end
+      factor
+    end
+
+    # `target` made `factor` times smaller (halving each time keeps every
+    # step a proper 2x2 average under linear filtering).
+    private def reduced(target : RenderTarget, factor : Int32) : RenderTarget
+      return target if factor == 1
+      RenderTarget.new((target.width + factor - 1) // factor, (target.height + factor - 1) // factor, format: target.format)
+    end
+
+    private def blur_pixels(effect : GaussianBlur, projection, target, pixel_scale) : Tuple(Float32, Float32)
+      return {effect.sigma_x * pixel_scale, effect.sigma_y * pixel_scale} if effect.space.output_pixels?
+      origin = projection.transform(0_f32, 0_f32)
+      xaxis = projection.transform(1_f32, 0_f32)
+      yaxis = projection.transform(0_f32, 1_f32)
+      vx = {(xaxis[0] - origin[0])*target.width/2, (xaxis[1] - origin[1])*target.height/2}
+      vy = {(yaxis[0] - origin[0])*target.width/2, (yaxis[1] - origin[1])*target.height/2}
+      epsilon = 1e-5
+      if vx[1].abs <= epsilon && vy[0].abs <= epsilon
+        return {(effect.sigma_x*vx[0].abs).to_f32, (effect.sigma_y*vy[1].abs).to_f32}
+      end
+      length_x = ::Math.hypot(vx[0], vx[1])
+      length_y = ::Math.hypot(vy[0], vy[1])
+      dot = vx[0]*vy[0] + vx[1]*vy[1]
+      if (effect.sigma_x - effect.sigma_y).abs <= epsilon && dot.abs <= epsilon && (length_x - length_y).abs <= epsilon
+        sigma = (effect.sigma_x*length_x).to_f32
+        return {sigma, sigma}
+      end
+      raise ArgumentError.new("Drawing-unit blur cannot represent a rotated anisotropic kernel")
+    end
+  end
+end

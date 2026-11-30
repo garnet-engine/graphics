@@ -1,0 +1,447 @@
+require "./draw"
+
+module Garnet::Graphics
+  enum Alpha3D
+    Opaque
+    Cutout
+    Blend
+    Additive
+
+    # True for alpha modes drawn in the translucent phase without opaque shadow casting.
+    def translucent? : Bool
+      blend? || additive?
+    end
+  end
+
+  enum Wrap3D
+    Clamp
+    Repeat
+    Mirror
+  end
+
+  # How a 3D material samples a texture.
+  #
+  # *filter* sets both the minification (*min*) and magnification (*mag*)
+  # filters unless they are given. *mip* blends between mip levels of a
+  # texture created with `mipmaps: true`; on a texture without mip levels it
+  # samples the full-size level. *anisotropy* (1..16) is clamped to the
+  # device maximum. *lod_bias*, *min_lod* and *max_lod* shift and clamp the
+  # sampled mip level.
+  #
+  # ```
+  # atlas = Graphics::Texture.new(image, mipmaps: true)
+  # material = Graphics::Material3D.new(texture: atlas, sampler: Graphics::Sampler3D.trilinear(anisotropy: 8))
+  # ```
+  struct Sampler3D
+    # Upper `max_lod` that leaves every mip level reachable.
+    MAX_LOD = 1000_f32
+
+    getter min : Filter, mag : Filter, mip : MipFilter
+    getter wrap_u : Wrap3D, wrap_v : Wrap3D
+    getter anisotropy : Int32
+    getter lod_bias : Float32, min_lod : Float32, max_lod : Float32
+
+    def initialize(filter : Filter = Filter::Linear, @wrap_u = Wrap3D::Clamp, @wrap_v = Wrap3D::Clamp, *,
+                   min : Filter? = nil, mag : Filter? = nil, @mip = MipFilter::None, @anisotropy = 1,
+                   lod_bias : Number = 0_f32, min_lod : Number = 0_f32, max_lod : Number = MAX_LOD)
+      @min = min || filter
+      @mag = mag || filter
+      @lod_bias, @min_lod, @max_lod = lod_bias.to_f32, min_lod.to_f32, max_lod.to_f32
+      Graphics.check_anisotropy(anisotropy)
+      unless @lod_bias.finite? && @min_lod.finite? && @max_lod.finite? && 0 <= @min_lod <= @max_lod
+        raise ArgumentError.new("Expected finite LOD values with 0 <= min_lod <= max_lod")
+      end
+    end
+
+    # Linear minification and magnification, blended between mip levels.
+    def self.trilinear(wrap_u : Wrap3D = Wrap3D::Clamp, wrap_v : Wrap3D = Wrap3D::Clamp, *,
+                       anisotropy : Int32 = 1, lod_bias : Number = 0_f32) : self
+      new(Filter::Linear, wrap_u, wrap_v, mip: MipFilter::Linear, anisotropy: anisotropy, lod_bias: lod_bias)
+    end
+
+    # The magnification filter; kept for code written before `min`/`mag`.
+    def filter : Filter
+      mag
+    end
+
+    # True when sampling reads mip levels below the full-size one.
+    def mipmapped? : Bool
+      !mip.none?
+    end
+
+    # This sampler as used on a texture with *levels* mip levels: without
+    # levels to blend it samples only the full-size level.
+    def for_levels(levels : Int32) : self
+      return self if levels > 1 || mip.none?
+      self.class.new(mag, wrap_u, wrap_v, min: min, mag: mag, anisotropy: anisotropy)
+    end
+  end
+
+  # Backend artifacts share the renderer's vertex stage and material input layout.
+  class Fragment3D
+    getter metal : String?, glsl : String?
+    @spirv : Bytes?
+
+    def initialize(*, @metal = nil, @glsl = nil, spirv : Bytes? = nil)
+      if spirv && (spirv.size < 20 || spirv.size % 4 != 0 || IO::ByteFormat::LittleEndian.decode(UInt32, spirv) != 0x07230203_u32)
+        raise ArgumentError.new("Invalid SPIR-V fragment artifact")
+      end
+      @spirv = spirv.try(&.dup)
+      raise ArgumentError.new("Expected at least one fragment shader artifact") unless metal || glsl || spirv
+    end
+
+    def spirv : Bytes?
+      @spirv.try(&.dup)
+    end
+  end
+
+  PHYSICAL_LIGHT_SOURCE = {{ read_file("#{__DIR__}/../../shaders/physical3d.glsl") }}
+
+  # GLSL 330 / ES 3.0 scene-lighting interface for custom OpenGL fragment programs.
+  # It declares the lighting uniforms and the garnetLight, garnetShadowVisibility,
+  # garnetAmbient, garnetEyePosition and garnetFog helpers.
+  LIGHTING_GLSL = {{ read_file("#{__DIR__}/../../shaders/lighting330.glsl") }}
+
+  # The same interface for custom Metal fragment programs, which the Metal
+  # renderer compiles together with its 3D vertex stage.
+  LIGHTING_METAL = {{ read_file("#{__DIR__}/../../shaders/lighting.metal") }}
+
+  record MaterialMap3D, texture : Texture, sampler : Sampler3D = Sampler3D.new
+
+  struct PhysicalMaterial3D
+    getter metallic : Float32, roughness : Float32, emission : Garnet::Color
+
+    getter metallic_roughness_map : MaterialMap3D?, normal_map : MaterialMap3D?,
+      occlusion_map : MaterialMap3D?, emissive_map : MaterialMap3D?
+    getter normal_scale : Float32, occlusion_strength : Float32
+
+    def initialize(metallic : Number = 0_f32, roughness : Number = 0.5_f32, @emission = Garnet::Color::BLACK, *,
+                   @metallic_roughness_map = nil, @normal_map = nil, @occlusion_map = nil,
+                   @emissive_map = nil, normal_scale : Number = 1_f32, occlusion_strength : Number = 1_f32)
+      metallic, roughness = metallic.to_f32, roughness.to_f32
+      normal_scale, occlusion_strength = normal_scale.to_f32, occlusion_strength.to_f32
+      @metallic, @roughness, @normal_scale, @occlusion_strength = metallic, roughness, normal_scale, occlusion_strength
+      unless normal_scale.finite? && 0 <= occlusion_strength <= 1
+        raise ArgumentError.new("Invalid normal scale or occlusion strength")
+      end
+      {metallic_roughness_map, normal_map, occlusion_map}.each do |map|
+        if map && !map.texture.resource.info.color_space.linear?
+          raise ArgumentError.new("Physical data maps must use a linear color space")
+        end
+      end
+      unless 0 <= metallic <= 1 && 0 <= roughness <= 1 &&
+             {emission.red, emission.green, emission.blue}.all? { |channel| channel.finite? && channel >= 0 }
+        raise ArgumentError.new("Expected metallic and roughness in 0..1 and finite nonnegative emission")
+      end
+    end
+  end
+
+  # How a 3D draw looks. A positive *outline_pixels* turns the draw into an
+  # outline shell: the vertex stage pushes each vertex out across the screen,
+  # along its projected normal, by that many render-target pixels (times the
+  # frame's `Frame3D#outline_scale`), whatever its distance. The width stays
+  # constant on screen instead of shrinking with distance. A positive
+  # *outline_distance* keeps that width only up to that view distance, then
+  # thins it in proportion like a world-space line, so far, small objects
+  # aren't swamped by their outline.
+  #
+  # Build the shell as an inverted hull: the surface's own positions with
+  # reversed winding, normals averaged across coincident vertices (so hard
+  # edges don't split) and an unlit single-sided material. The length of each
+  # object-space normal scales that vertex's width, so 0.5 draws a half-width
+  # line and a zero normal none. Meshes without normals are not pushed out.
+  #
+  # ```
+  # ink = Graphics::Material3D.new(tint: Color.hex("#1a1014"), unlit: true, double_sided: false,
+  #   outline_pixels: 2, outline_distance: 30)
+  # ```
+  struct Material3D
+    EMPTY_MAPS = Tuple(MaterialMap3D?, MaterialMap3D?, MaterialMap3D?, MaterialMap3D?).new(nil, nil, nil, nil)
+    getter tint : Garnet::Color
+    getter texture : Texture?
+    getter region : TextureRegion?
+    getter sampler : Sampler3D
+    getter alpha : Alpha3D
+    getter cutoff : Float32
+    getter? unlit : Bool, double_sided : Bool, casts_shadow : Bool
+    getter program : Fragment3D?
+    getter physical : PhysicalMaterial3D?
+    getter parameters : StaticArray(Float32, 4)
+    # Screen-space outline width in render-target pixels; 0 draws the mesh as is.
+    getter outline_pixels : Float32
+    # View distance beyond which the outline thins with distance; 0 never thins.
+    getter outline_distance : Float32
+    # World-space fade distance for soft depth-feathered blended draws; 0 disables built-in feathering.
+    getter soft_depth : Float32
+    # Whether this translucent draw binds the opaque scene depth texture for custom shaders or soft feathering.
+    getter? reads_scene_depth : Bool
+    # Whether this material writes to the depth buffer. Defaults to `!alpha.translucent?`.
+    getter? depth_write : Bool
+    # Whether `Renderer` automatically injects the frame's planar reflection texture into this material's base texture.
+    getter? receives_planar_reflection : Bool
+
+    def initialize(@tint = Garnet::Color::WHITE, @texture = nil, @sampler = Sampler3D.new,
+                   @alpha = Alpha3D::Opaque, cutoff : Number = 0.5_f32, @unlit = false, @double_sided = true,
+                   @region = nil, @program = nil, @parameters = StaticArray(Float32, 4).new(0_f32),
+                   @casts_shadow = true, @physical = nil, outline_pixels : Number = 0_f32,
+                   outline_distance : Number = 0_f32, soft_depth : Number = 0_f32,
+                   reads_scene_depth : Bool = false, depth_write : Bool? = nil,
+                   @receives_planar_reflection = false)
+      cutoff = cutoff.to_f32
+      @cutoff = cutoff
+      @outline_pixels = outline_pixels.to_f32
+      @outline_distance = outline_distance.to_f32
+      @soft_depth = soft_depth.to_f32
+      @reads_scene_depth = reads_scene_depth || @soft_depth > 0
+      @depth_write = depth_write.nil? ? !@alpha.translucent? : depth_write
+      unless @outline_pixels.finite? && @outline_pixels >= 0 && @outline_distance.finite? && @outline_distance >= 0
+        raise ArgumentError.new("Expected a finite nonnegative 3D outline width and distance")
+      end
+      unless @soft_depth.finite? && @soft_depth >= 0
+        raise ArgumentError.new("Expected a finite nonnegative soft depth fade distance")
+      end
+      if @reads_scene_depth && !@alpha.translucent?
+        raise ArgumentError.new("Scene depth sampling requires Alpha3D::Blend or Alpha3D::Additive")
+      end
+      unless {tint.red, tint.green, tint.blue, tint.alpha, cutoff}.all?(&.finite?) &&
+             0 <= tint.alpha <= 1 && 0 <= cutoff <= 1
+        raise ArgumentError.new("Expected finite 3D material values and alpha and cutoff in 0..1")
+      end
+      raise ArgumentError.new("3D shader parameters must be finite") unless parameters.all?(&.finite?)
+      @texture ||= region.try(&.texture)
+      if atlas = region
+        raise ArgumentError.new("3D region must refer to the material's texture") unless @texture.not_nil!.resource.same?(atlas.texture.resource)
+      end
+    end
+
+    def with_texture(texture : Texture) : self
+      self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, program: program, parameters: parameters,
+        casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?)
+    end
+
+    # True when the vertex stage draws this material as a screen-space outline shell.
+    def outline? : Bool
+      outline_pixels > 0
+    end
+
+    def physical_maps : Tuple(MaterialMap3D?, MaterialMap3D?, MaterialMap3D?, MaterialMap3D?)
+      if style = physical
+        {style.metallic_roughness_map, style.normal_map, style.occlusion_map, style.emissive_map}
+      else
+        EMPTY_MAPS
+      end
+    end
+
+    def physical_uniforms : StaticArray(Float32, 12)
+      if style = physical
+        e = style.emission
+        maps = physical_maps.map { |map| map ? 1_f32 : 0_f32 }
+        StaticArray[1_f32, style.metallic, style.roughness, style.normal_scale,
+          e.red, e.green, e.blue, style.occlusion_strength, maps[0], maps[1], maps[2], maps[3]]
+      else
+        StaticArray(Float32, 12).new(0_f32)
+      end
+    end
+
+    def uv_transform : StaticArray(Float32, 8)
+      if atlas = region
+        a, b = atlas.uv(0_f32, 0_f32)
+        x, y = atlas.uv(1_f32, 0_f32)
+        u, v = atlas.uv(0_f32, 1_f32)
+        StaticArray[x - a, u - a, a, 0_f32, y - b, v - b, b, 0_f32]
+      else
+        StaticArray[1_f32, 0_f32, 0_f32, 0_f32, 0_f32, 1_f32, 0_f32, 0_f32]
+      end
+    end
+  end
+
+  record Surface3D, drawing : Drawing, target : RenderTarget
+
+  class SkinBinding3D
+    getter joints : Stream(Float32), weights : Stream(Float32), maximum_joint : UInt32
+    protected getter active_joints : Array(Int32)
+
+    def initialize(joints : Indexable(UInt32), weights : Indexable(Float32))
+      unless joints.size > 0 && joints.size == weights.size && joints.size % 4 == 0
+        raise ArgumentError.new("Skinning needs four joint/weight pairs per vertex")
+      end
+      @maximum_joint = joints.max
+      @joints = Stream(Float32).new(joints.map(&.to_f32))
+      normalized = [] of Float32
+      weights.each_slice(4, reuse: true) do |row|
+        sum = row.sum
+        unless sum.finite? && sum > 0 && row.all? { |weight| weight.finite? && weight >= 0 }
+          raise ArgumentError.new("Expected finite nonnegative skin weights with a positive sum")
+        end
+        row.each { |weight| normalized << weight / sum }
+      end
+      @weights = Stream(Float32).new(normalized)
+      @active_joints = joints.each_with_index.compact_map { |joint, index| joint.to_i if normalized[index] > 0 }.to_a.uniq
+    end
+  end
+
+  class SkinPose3D
+    MAX_JOINTS = 128
+    getter binding : SkinBinding3D
+
+    def initialize(@binding, matrices : Enumerable(Garnet::Math::Mat4))
+      @matrices = matrices.to_a.dup
+      check
+    end
+
+    # Takes *matrices* without copying it, so several bindings posed by the
+    # same skeleton (a character's layers) can share one palette built fresh
+    # each frame. The caller must not change it afterwards.
+    def self.adopt(binding : SkinBinding3D, matrices : Array(Garnet::Math::Mat4)) : self
+      new(binding, matrices, adopt: true)
+    end
+
+    protected def initialize(@binding, @matrices : Array(Garnet::Math::Mat4), *, adopt : Bool)
+      check
+    end
+
+    private def check : Nil
+      unless binding.maximum_joint < @matrices.size <= MAX_JOINTS && @matrices.all?(&.affine_3d?)
+        raise ArgumentError.new("Skin palette must contain all referenced joints, up to #{MAX_JOINTS} affine matrices")
+      end
+    end
+
+    def intersects_clip?(bounds : Garnet::Math::Bounds3D, object_clip : Garnet::Math::Mat4) : Bool
+      # Each skinned point is a convex combination of positions transformed
+      # by its weighted joints. Cull only when one plane excludes every box.
+      outside = 0b111111
+      binding.active_joints.each do |joint|
+        outside &= bounds.clip_outside_mask(object_clip * @matrices[joint])
+        return true if outside == 0
+      end
+      false
+    end
+
+    # Apply the same four weighted joint transforms used by the vertex shader.
+    def deform!(positions : Array(Float32)) : Nil
+      unless positions.size.to_i64 * 4 == binding.joints.size.to_i64 * 3
+        raise ArgumentError.new("Skin binding does not match the position count")
+      end
+      joints = binding.joints.to_a
+      weights = binding.weights.to_a
+      (positions.size // 3).times do |vertex|
+        offset = vertex * 3
+        x, y, z = positions[offset], positions[offset + 1], positions[offset + 2]
+        result = StaticArray(Float32, 3).new(0_f32)
+        4.times do |slot|
+          index = vertex * 4 + slot
+          next if weights[index].zero?
+          point = @matrices[joints[index].to_i].transform(x, y, z)
+          3.times { |axis| result[axis] += weights[index] * point[axis] }
+        end
+        3.times { |axis| positions[offset + axis] = result[axis] }
+      end
+    end
+
+    def packed_matrices : Array(Float32)
+      @matrices.flat_map(&.to_a)
+    end
+
+    # Yields each packed float with its index without allocating.
+    def each_matrix_value(& : Int32, Float32 ->) : Nil
+      @matrices.each_with_index do |matrix, m|
+        16.times { |k| yield m * 16 + k, matrix.unsafe_fetch(k) }
+      end
+    end
+  end
+
+  # Indexed triangle geometry in XYZ object coordinates.
+  struct Mesh3D
+    PLANE = new(Stream(Float32).new([0_f32, 0_f32, 0_f32, 0_f32, -1_f32, 0_f32,
+                                     1_f32, 0_f32, 0_f32, 1_f32, -1_f32, 0_f32]), Stream(UInt32).new([0_u32, 1_u32, 2_u32, 2_u32, 1_u32, 3_u32]),
+      uvs: Stream(Float32).new([0_f32, 0_f32, 0_f32, 1_f32, 1_f32, 0_f32, 1_f32, 1_f32]))
+
+    getter positions : Stream(Float32)
+    getter indices : Stream(UInt32)
+    getter uvs : Stream(Float32)?
+    getter normals : Stream(Float32)?
+    # Optional linear RGBA per vertex, multiplied into the material colour.
+    # Custom fragment programs receive it as `vertexColor`.
+    getter colors : Stream(Float32)?
+    getter bounds : Garnet::Math::Bounds3D
+
+    def initialize(@positions, @indices, @uvs = nil, @normals = nil, @colors = nil)
+      unless positions.size > 0 && positions.size % 3 == 0
+        raise ArgumentError.new("3D mesh requires finite XYZ positions")
+      end
+      minimum = StaticArray(Float32, 3).new(Float32::INFINITY)
+      maximum = StaticArray(Float32, 3).new(-Float32::INFINITY)
+      positions.each_with_index do |value, index|
+        raise ArgumentError.new("3D mesh requires finite XYZ positions") unless value.finite?
+        axis = index % 3
+        minimum[axis] = value if value < minimum[axis]
+        maximum[axis] = value if value > maximum[axis]
+      end
+      @bounds = Garnet::Math::Bounds3D.new(
+        Garnet::Math::Vec3.new(minimum[0], minimum[1], minimum[2]),
+        Garnet::Math::Vec3.new(maximum[0], maximum[1], maximum[2]))
+      unless indices.size > 0 && indices.size % 3 == 0 && indices.all? { |index| index < positions.size // 3 }
+        raise ArgumentError.new("3D mesh requires complete triangles with valid indices")
+      end
+      if uv = uvs
+        raise ArgumentError.new("Expected one finite UV pair per vertex") unless uv.size == vertex_count * 2 && uv.all?(&.finite?)
+      end
+      if normal = normals
+        raise ArgumentError.new("Expected one finite normal per vertex") unless normal.size == positions.size && normal.all?(&.finite?)
+      end
+      if color = colors
+        raise ArgumentError.new("Expected one finite RGBA colour per vertex") unless color.size == vertex_count * 4 && color.all?(&.finite?)
+      end
+    end
+
+    def vertex_count : Int32
+      positions.size // 3
+    end
+
+    def upload_bytes : Int64
+      (positions.size.to_i64 + indices.size + (uvs.try(&.size) || 0) + (normals.try(&.size) || 0) + (colors.try(&.size) || 0)) * 4
+    end
+  end
+
+  # One triangle draw with an affine object-to-world transform.
+  struct Draw3D
+    getter mesh : Mesh3D
+    getter transform : Garnet::Math::Mat4
+    getter material : Material3D
+    getter surface : Surface3D?
+    getter skin : SkinPose3D?
+    getter? highlighted : Bool
+
+    def initialize(mesh, transform = Garnet::Math::Mat4.identity, color : Garnet::Color = Garnet::Color::WHITE)
+      unless color.alpha == 1_f32 && {color.red, color.green, color.blue}.all?(&.finite?)
+        raise ArgumentError.new("3D draw requires a finite opaque color")
+      end
+      initialize(mesh, transform, material: Material3D.new(tint: color))
+    end
+
+    def initialize(@mesh, @transform = Garnet::Math::Mat4.identity, *, @material : Material3D, @surface = nil, @skin = nil,
+                   @highlighted = false)
+      raise ArgumentError.new("3D draw requires a finite affine transform") unless transform.affine_3d?
+      raise ArgumentError.new("A textured 3D draw needs UVs") if (material.texture || surface || material.physical_maps.any?) && !mesh.uvs
+      raise ArgumentError.new("Choose either a 2D surface or a texture for a 3D draw") if material.texture && surface
+      if pose = skin
+        raise ArgumentError.new("Skin binding does not match the vertex count") unless pose.binding.joints.size == mesh.vertex_count * 4
+      end
+    end
+
+    def intersects_clip?(view_projection : Garnet::Math::Mat4) : Bool
+      object_clip = view_projection * transform
+      if pose = skin
+        pose.intersects_clip?(mesh.bounds, object_clip)
+      else
+        mesh.bounds.intersects_clip?(object_clip)
+      end
+    end
+
+    def color : Garnet::Color
+      material.tint
+    end
+  end
+end

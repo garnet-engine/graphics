@@ -1,0 +1,14 @@
+name: garnet-graphics
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+description: Immutable graphics resources and value descriptions, independent of native backends
+dependencies:
+  garnet-jobs:
+    path: ../jobs
+  garnet-content:
+    path: ../content
+  garnet-math:
+    path: ../math
+  garnet-color:
+    path: ../color

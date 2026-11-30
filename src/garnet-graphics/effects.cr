@@ -1,0 +1,382 @@
+module Garnet::Graphics
+  enum BlurSpace
+    OutputPixels
+    DrawingUnits
+  end
+
+  abstract class ImageEffect
+  end
+
+  # Maps premultiplied linear HDR to SDR using exposure and a tone-mapping curve
+  # (`Reinhard`, luminance-preserving `Filmic`, or Narkowicz `ACES`).
+  class ToneMap < ImageEffect
+    enum Mode
+      Reinhard
+      Filmic
+      ACES
+    end
+
+    getter exposure : Float32
+    getter mode : Mode
+
+    def initialize(*, @exposure = 1_f32, @mode = Mode::Reinhard)
+      raise ArgumentError.new("Exposure must be positive and finite") unless exposure.finite? && exposure > 0
+    end
+
+    def drawing(texture : Texture, *, overlay : Drawing? = nil) : Drawing
+      raise ArgumentError.new("Tone mapping requires an HDR texture") unless texture.resource.info.format.hdr?
+      Drawing.record do |canvas|
+        canvas.save do
+          canvas.scale(texture.width.to_f32, texture.height.to_f32)
+          canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(texture), effect: self))
+        end
+        canvas.draw(overlay) if overlay
+      end
+    end
+  end
+
+  # Smooths jagged edges in an opaque rendered image (a 3D view): a fast
+  # approximate antialiasing pass that blends each pixel along the edge
+  # through it, found from its corners' luma. One draw, nine texture reads a
+  # pixel, so far cheaper than multisampling the scene.
+  class Antialias < ImageEffect
+    # Draws *texture* antialiased, *width* by *height* drawing units.
+    def drawing(texture : Texture, width : Number = texture.width, height : Number = texture.height) : Drawing
+      Drawing.record { |canvas| draw(canvas, texture, width, height) }
+    end
+
+    # Records *texture*, antialiased, onto *canvas* at *width* by *height*.
+    def draw(canvas : Recorder, texture : Texture, width : Number = texture.width, height : Number = texture.height) : Nil
+      canvas.save do
+        canvas.scale(width.to_f32, height.to_f32)
+        canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(texture), effect: self))
+      end
+    end
+  end
+
+  # Row-major 4x5 matrix acting on straight linear RGBA, clamped then premultiplied.
+  class ColorMatrix < ImageEffect
+    @values : Array(Float32)
+
+    def initialize(values : Enumerable(Float32))
+      @values = values.to_a.dup
+      raise ArgumentError.new("Color matrix needs twenty finite coefficients") unless @values.size == 20 && @values.all?(&.finite?)
+    end
+
+    def values : Array(Float32)
+      @values.dup
+    end
+  end
+
+  # Standard deviations in output pixels or drawing units, before antialias supersampling.
+  class GaussianBlur < ImageEffect
+    getter sigma_x : Float32, sigma_y : Float32
+    getter space : BlurSpace
+
+    def initialize(sigma_x : Number, sigma_y : Number = sigma_x, @space = BlurSpace::OutputPixels)
+      @sigma_x, @sigma_y = sigma_x.to_f32, sigma_y.to_f32
+      raise ArgumentError.new("Blur sigma must be finite within 0..32") unless {@sigma_x, @sigma_y}.all? { |s| s.finite? && 0 <= s <= 32 }
+    end
+  end
+
+  class EffectChain
+    @effects : Array(ImageEffect)
+
+    def initialize(effects : Enumerable(ImageEffect))
+      @effects = effects.to_a.dup
+    end
+
+    def effects : Array(ImageEffect)
+      @effects.dup
+    end
+  end
+
+  class EffectsOp < DrawingOp
+    getter content : Drawing, chain : EffectChain
+
+    def initialize(@content, @chain)
+    end
+  end
+
+  # One axis of the separable Gaussian kernel, produced by the pass planner.
+  class BlurPass < ImageEffect
+    getter sigma : Float32
+    getter? horizontal : Bool
+
+    def initialize(@sigma, @horizontal)
+      raise ArgumentError.new("Blur pass sigma must be finite within 0..64") unless sigma.finite? && 0 <= sigma <= 64
+    end
+  end
+
+  # Thresholded multi-mip HDR bloom. Extracts luminance above *threshold* with a
+  # soft quadratic *knee*, blurs through a *levels*-deep half-resolution mip
+  # pyramid using separable Gaussian passes of standard deviation *radius*, and
+  # additively recombines the pyramid onto the source scaled by *intensity*.
+  class Bloom < ImageEffect
+    MAX_LEVELS = 8
+
+    getter threshold : Float32
+    getter knee : Float32
+    getter intensity : Float32
+    getter levels : Int32
+    getter radius : Float32
+
+    def initialize(*, threshold : Number = 1_f32, knee : Number = 0.5_f32,
+                   intensity : Number = 0.5_f32, @levels : Int32 = 5,
+                   radius : Number = 1.5_f32)
+      @threshold = threshold.to_f32
+      @knee = knee.to_f32
+      @intensity = intensity.to_f32
+      @radius = radius.to_f32
+      unless @threshold.finite? && @threshold >= 0 &&
+             @knee.finite? && @knee >= 0 &&
+             @intensity.finite? && @intensity >= 0 &&
+             @radius.finite? && 0.5_f32 <= @radius <= 8_f32 &&
+             1 <= @levels <= MAX_LEVELS
+        raise ArgumentError.new("Invalid bloom threshold, knee, intensity, radius, or levels")
+      end
+    end
+
+    # Records a drawing applying bloom to *texture*, optionally followed by
+    # *tone_map* and a 2D *overlay* (such as a HUD).
+    def drawing(texture : Texture, width : Number = texture.width, height : Number = texture.height, *,
+                tone_map : ToneMap? = nil, overlay : Drawing? = nil) : Drawing
+      Drawing.record do |canvas|
+        draw(canvas, texture, width, height, tone_map: tone_map)
+        canvas.draw(overlay) if overlay
+      end
+    end
+
+    # Records *texture* with bloom (and optional *tone_map*) onto *canvas*.
+    def draw(canvas : Recorder, texture : Texture, width : Number = texture.width, height : Number = texture.height, *,
+             tone_map : ToneMap? = nil) : Nil
+      effects = [self.as(ImageEffect)]
+      effects << tone_map.as(ImageEffect) if tone_map
+      canvas.effects(EffectChain.new(effects)) do
+        canvas.draw_image(TextureRegion.new(texture), width.to_f32, height.to_f32)
+      end
+    end
+  end
+
+  # Bright-pass extraction pass produced by the pass planner for `Bloom`.
+  class BloomExtractPass < ImageEffect
+    getter threshold : Float32
+    getter knee : Float32
+
+    def initialize(@threshold : Float32, @knee : Float32)
+      unless threshold.finite? && threshold >= 0 && knee.finite? && knee >= 0
+        raise ArgumentError.new("Bloom extract threshold and knee must be finite and nonnegative")
+      end
+    end
+  end
+
+  # Additive recombination pass produced by the pass planner for `Bloom`.
+  class BloomCombinePass < ImageEffect
+    getter bloom : Texture
+    getter intensity : Float32
+
+    def initialize(@bloom : Texture, @intensity : Float32)
+      unless intensity.finite? && intensity >= 0
+        raise ArgumentError.new("Bloom combine intensity must be finite and nonnegative")
+      end
+    end
+  end
+
+  # Depth-buffer bokeh / tilt-shift depth of field. Reads a 24-bit RGB depth
+  # texture (from `Frame3D#depth_frame` or `Output3D::Depth`), reconstructs
+  # linear view distance from *near* and *far*, computes per-pixel signed Circle
+  # of Confusion around *focus_distance* over *focus_range* with independent
+  # *near_radius* and *far_radius* (in pixels), and gathers a circular Vogel
+  # bokeh disc with foreground-bleed prevention.
+  class DepthOfField < ImageEffect
+    getter depth : Texture
+    getter focus_distance : Float32
+    getter focus_range : Float32
+    getter near : Float32
+    getter far : Float32
+    getter near_radius : Float32
+    getter far_radius : Float32
+    getter? orthographic : Bool
+
+    def initialize(@depth : Texture, *,
+                   focus_distance : Number,
+                   focus_range : Number = 4_f32,
+                   near : Number = 0.1_f32,
+                   far : Number = 100_f32,
+                   near_radius : Number = 6_f32,
+                   far_radius : Number = near_radius,
+                   @orthographic : Bool = false)
+      @focus_distance = focus_distance.to_f32
+      @focus_range = focus_range.to_f32
+      @near = near.to_f32
+      @far = far.to_f32
+      @near_radius = near_radius.to_f32
+      @far_radius = far_radius.to_f32
+      valid_near = @orthographic ? @near >= 0 : @near > 0
+      unless @focus_distance.finite? && @focus_distance > 0 &&
+             @focus_range.finite? && @focus_range > 0 &&
+             @near.finite? && @far.finite? && valid_near && @near < @far &&
+             @near_radius.finite? && 0 <= @near_radius <= 32 &&
+             @far_radius.finite? && 0 <= @far_radius <= 32
+        raise ArgumentError.new("Invalid depth-of-field focus, frustum, or blur radius")
+      end
+    end
+
+    # Records *texture* with depth of field applied, optionally followed by *overlay*.
+    def drawing(texture : Texture, width : Number = texture.width, height : Number = texture.height, *,
+                overlay : Drawing? = nil) : Drawing
+      Drawing.record do |canvas|
+        draw(canvas, texture, width, height)
+        canvas.draw(overlay) if overlay
+      end
+    end
+
+    # Records *texture* with depth of field onto *canvas* at *width* by *height*.
+    def draw(canvas : Recorder, texture : Texture, width : Number = texture.width, height : Number = texture.height) : Nil
+      canvas.save do
+        canvas.scale(width.to_f32, height.to_f32)
+        canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear), effect: self))
+      end
+    end
+  end
+
+  # Deferred depth-of-field effect resolved inside `Renderer`: renders
+  # `frame.depth_frame` automatically during an `EffectsOp` chain so declarative
+  # `Drawing` pipelines (such as `Scene#draw_3d`) can apply DoF without manual
+  # multi-pass renderer orchestration.
+  class DepthOfField3D < ImageEffect
+    getter frame : Frame3D
+    getter focus_distance : Float32
+    getter focus_range : Float32
+    getter near : Float32
+    getter far : Float32
+    getter near_radius : Float32
+    getter far_radius : Float32
+    getter? orthographic : Bool
+
+    def initialize(@frame : Frame3D, *,
+                   focus_distance : Number,
+                   focus_range : Number = 4_f32,
+                   near : Number = 0.1_f32,
+                   far : Number = 100_f32,
+                   near_radius : Number = 6_f32,
+                   far_radius : Number = near_radius,
+                   @orthographic : Bool = false)
+      @focus_distance = focus_distance.to_f32
+      @focus_range = focus_range.to_f32
+      @near = near.to_f32
+      @far = far.to_f32
+      @near_radius = near_radius.to_f32
+      @far_radius = far_radius.to_f32
+      valid_near = @orthographic ? @near >= 0 : @near > 0
+      unless @focus_distance.finite? && @focus_distance > 0 &&
+             @focus_range.finite? && @focus_range > 0 &&
+             @near.finite? && @far.finite? && valid_near && @near < @far &&
+             @near_radius.finite? && 0 <= @near_radius <= 32 &&
+             @far_radius.finite? && 0 <= @far_radius <= 32
+        raise ArgumentError.new("Invalid depth-of-field focus, frustum, or blur radius")
+      end
+    end
+  end
+
+  # Screen-space vignette darkening/tinting the frame edges. *roundness* blends
+  # between vertical cinema bands (`0.0`) and a full elliptical vignette (`1.0`).
+  class Vignette < ImageEffect
+    getter intensity : Float32
+    getter smoothness : Float32
+    getter roundness : Float32
+    getter color : Garnet::Color
+
+    def initialize(*, intensity : Number = 0.25_f32, smoothness : Number = 0.5_f32,
+                   roundness : Number = 1_f32, @color : Garnet::Color = Garnet::Color::BLACK)
+      @intensity = intensity.to_f32
+      @smoothness = smoothness.to_f32
+      @roundness = roundness.to_f32
+      unless @intensity.finite? && 0 <= @intensity <= 1 &&
+             @smoothness.finite? && 0.01_f32 <= @smoothness <= 1 &&
+             @roundness.finite? && 0 <= @roundness <= 1 &&
+             {color.red, color.green, color.blue}.all?(&.finite?)
+        raise ArgumentError.new("Invalid vignette parameters")
+      end
+    end
+  end
+
+  # 3D color lookup table grading pass. Applies a 2D horizontal strip LUT
+  # texture of size `N * N` by `N` (blue slices left-to-right, red left-to-right
+  # within each slice, green top-to-bottom) using trilinear interpolation and
+  # blends the graded color with the source by *intensity* (`0..1`).
+  class ColorLUT < ImageEffect
+    getter lut : Texture
+    getter size : Int32
+    getter intensity : Float32
+
+    def initialize(@lut : Texture, intensity : Number = 1_f32)
+      @size = lut.height
+      @intensity = intensity.to_f32
+      unless @size >= 2 && lut.width == @size * @size && @intensity.finite? && 0 <= @intensity <= 1
+        raise ArgumentError.new("Color LUT expects an (N*N)xN texture with N >= 2 and intensity in 0..1")
+      end
+    end
+
+    def srgb_input? : Bool
+      @lut.resource.info.color_space.srgb?
+    end
+
+    # Builds an identity horizontal-strip LUT image of *size* cubed entries
+    # (dimensions `size * size` by `size`) in *color_space*.
+    def self.identity_image(size : Int32 = 16, *, color_space : ColorSpace = ColorSpace::SRGB) : Image
+      build_image(size, color_space: color_space) { |r, g, b| {r, g, b} }
+    end
+
+    # Builds a horizontal-strip 3D LUT image of *size* cubed entries by yielding
+    # each normalized `(r, g, b)` lattice coordinate in `0..1` and writing the
+    # returned `(r, g, b)` triplet (clamped to `0..1`).
+    def self.build_image(size : Int32 = 16, *, color_space : ColorSpace = ColorSpace::SRGB,
+                         &block : Float32, Float32, Float32 -> Tuple(Float32, Float32, Float32)) : Image
+      raise ArgumentError.new("LUT size must be between 2 and 64") unless 2 <= size <= 64
+      width = size * size
+      bytes = Bytes.new(width * size * 4)
+      denom = (size - 1).to_f32
+      size.times do |g_idx|
+        g = g_idx / denom
+        size.times do |b_idx|
+          b = b_idx / denom
+          size.times do |r_idx|
+            r = r_idx / denom
+            out_r, out_g, out_b = yield r, g, b
+            offset = (g_idx * width + b_idx * size + r_idx) * 4
+            bytes[offset] = (out_r.clamp(0_f32, 1_f32) * 255_f32).round.to_u8
+            bytes[offset + 1] = (out_g.clamp(0_f32, 1_f32) * 255_f32).round.to_u8
+            bytes[offset + 2] = (out_b.clamp(0_f32, 1_f32) * 255_f32).round.to_u8
+            bytes[offset + 3] = 255_u8
+          end
+        end
+      end
+      Image.new(width, size, bytes, color_space: color_space)
+    end
+
+    # Records *texture* graded with this LUT, optionally followed by *overlay*.
+    def drawing(texture : Texture, width : Number = texture.width, height : Number = texture.height, *,
+                overlay : Drawing? = nil) : Drawing
+      Drawing.record do |canvas|
+        draw(canvas, texture, width, height)
+        canvas.draw(overlay) if overlay
+      end
+    end
+
+    # Records *texture* graded with this LUT onto *canvas* at *width* by *height*.
+    def draw(canvas : Recorder, texture : Texture, width : Number = texture.width, height : Number = texture.height) : Nil
+      canvas.save do
+        canvas.scale(width.to_f32, height.to_f32)
+        canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear), effect: self))
+      end
+    end
+  end
+
+  class Recorder
+    def effects(chain : EffectChain, &)
+      content = group { yield }
+      @operations << EffectsOp.new(content, chain)
+    end
+  end
+end

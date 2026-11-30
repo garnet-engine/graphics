@@ -1,0 +1,88 @@
+require "spec"
+require "../src/garnet-graphics"
+
+private alias G = Garnet::Graphics
+
+private def at(x : Number) : Garnet::Math::Mat4
+  Garnet::Math::Mat4.identity.translate(x.to_f32, 0_f32, 0_f32)
+end
+
+describe G::DrawBatch3D do
+  it "instances identical opaque draws wherever they appear and keeps blended order" do
+    a = G::Mesh3D::PLANE
+    b = G::Mesh3D.new(G::Stream(Float32).new([0_f32, 0_f32, 0_f32, 1_f32, 0_f32, 0_f32, 0_f32, 1_f32, 0_f32]),
+      G::Stream(UInt32).new([0_u32, 1_u32, 2_u32]))
+    red = G::Material3D.new(tint: Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32))
+    glass = G::Material3D.new(tint: Garnet::Color.new(1_f32, 1_f32, 1_f32, 0.5_f32), alpha: :blend)
+    draws = [G::Draw3D.new(a, at(0), material: red), G::Draw3D.new(b, at(1), material: red),
+             G::Draw3D.new(a, at(2), material: red), G::Draw3D.new(b, at(3), material: red),
+             G::Draw3D.new(a, at(4), material: glass), G::Draw3D.new(a, at(5), material: red)]
+    batches = G::DrawBatch3D.collect(draws)
+    batches.map(&.transforms.size).should eq([2, 2, 1, 1])
+    batches[0].transforms.should eq([at(0), at(2)])
+    batches[2].draw.material.should eq(glass)
+    # Nothing is batched across the blended draw.
+    batches[3].transforms.should eq([at(5)])
+  end
+
+  it "caps instances per batch" do
+    red = G::Material3D.new
+    draws = (0...(G::DrawBatch3D::MAX_INSTANCES + 3)).map { |i| G::Draw3D.new(G::Mesh3D::PLANE, at(i), material: red) }
+    G::DrawBatch3D.collect(draws).map(&.transforms.size).should eq([G::DrawBatch3D::MAX_INSTANCES, 3])
+  end
+end
+
+describe "3D outline shells" do
+  it "validates widths, keeps them through texture swaps and scales them per frame" do
+    G::Material3D.new.outline?.should be_false
+    shell = G::Material3D.new(unlit: true, double_sided: false, outline_pixels: 2)
+    shell.outline?.should be_true
+    shell.with_texture(G::Drawing.white).outline_pixels.should eq(2_f32)
+    shell.should_not eq(G::Material3D.new(unlit: true, double_sided: false, outline_pixels: 3))
+    expect_raises(ArgumentError) { G::Material3D.new(outline_pixels: -1) }
+    expect_raises(ArgumentError) { G::Material3D.new(outline_pixels: Float32::NAN) }
+    expect_raises(ArgumentError) { G::Material3D.new(outline_pixels: 2, outline_distance: -5) }
+    G::Material3D.new(outline_pixels: 2, outline_distance: 30).with_texture(G::Drawing.white).outline_distance.should eq(30_f32)
+    target = G::RenderTarget.new(4, 4)
+    frame = G::Frame3D.new([] of G::Draw3D, Garnet::Math::Mat4.identity, target, outline_scale: 1.5)
+    frame.outline_pixels(shell).should eq(3_f32)
+    frame.outline_scale = 2
+    frame.outline_pixels(shell).should eq(4_f32)
+    expect_raises(ArgumentError) { frame.outline_scale = -1 }
+    depth = G::Frame3D.new([] of G::Draw3D, Garnet::Math::Mat4.identity, target, output: G::Output3D::Depth)
+    depth.outline_pixels(shell).should eq(0_f32)
+  end
+end
+
+describe G::Edges3D do
+  it "validates its settings, scales its radii and needs a color frame" do
+    edges = G::Edges3D.new(contour_pixels: 2, crease_pixels: 1, crease_angle: 60, distance: 40)
+    settings = edges.settings(2_f32)
+    settings[0].should eq(1_f32)
+    settings[1].should eq(4_f32)
+    settings[2].should be_close(0.5, 1e-6)
+    settings[3].should eq(40_f32)
+    G::Edges3D.new(crease_pixels: 0).settings(1_f32)[2].should eq(-2_f32)
+    expect_raises(ArgumentError) { G::Edges3D.new(crease_angle: 0) }
+    expect_raises(ArgumentError) { G::Edges3D.new(contour_pixels: -1) }
+    target = G::RenderTarget.new(4, 4)
+    expect_raises(ArgumentError) do
+      G::Frame3D.new([] of G::Draw3D, Garnet::Math::Mat4.identity, target, output: G::Output3D::Depth, edges: edges)
+    end
+    frame = G::Frame3D.new([] of G::Draw3D, Garnet::Math::Mat4.identity, target)
+    frame.edges = edges
+    frame.edges.should eq(edges)
+  end
+
+  it "splits batches around the edge pass" do
+    plain = G::Material3D.new
+    shell = G::Material3D.new(outline_pixels: 2, double_sided: false)
+    glass = G::Material3D.new(tint: Garnet::Color.new(1_f32, 1_f32, 1_f32, 0.5_f32), alpha: :blend)
+    batches = G::DrawBatch3D.collect([G::Draw3D.new(G::Mesh3D::PLANE, at(0), material: shell),
+                                      G::Draw3D.new(G::Mesh3D::PLANE, at(1), material: plain),
+                                      G::Draw3D.new(G::Mesh3D::PLANE, at(2), material: glass)])
+    first, last = G::DrawBatch3D.edge_phases(batches)
+    first.map(&.draw.material).should eq([plain])
+    last.map(&.draw.material).should eq([shell, glass])
+  end
+end

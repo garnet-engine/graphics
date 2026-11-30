@@ -1,0 +1,771 @@
+require "./mesh3d"
+require "./environment3d"
+
+module Garnet::Graphics
+  enum Output3D
+    Color
+    Depth
+    Mask
+  end
+
+  class View3DOp < DrawingOp
+    getter frame : Frame3D
+    getter mesh : Mesh
+    getter transform : Garnet::Math::Mat4
+
+    def initialize(@frame, @mesh, @transform)
+    end
+  end
+
+  class DrawBatch3D
+    MAX_INSTANCES = 32
+    getter draw : Draw3D
+    # Instances after the first: most batches are a single draw (every
+    # skinned one is), so they don't each carry an array.
+    @more : Array(Garnet::Math::Mat4)? = nil
+
+    protected def initialize(@draw)
+    end
+
+    # Batches and lookup storage reused from one `collect` to the next, so a
+    # frame's batching allocates nothing once warmed up. What `collect`
+    # returns stays valid only until it's next called with the same pool.
+    class Pool
+      @batches = [] of DrawBatch3D
+      @used = 0
+      getter groups = [] of DrawBatch3D
+      getter open = {} of Key => DrawBatch3D
+
+      protected def reset : Nil
+        @used = 0
+        @groups.clear
+        @open.clear
+      end
+
+      protected def take(draw : Draw3D) : DrawBatch3D
+        if @used < @batches.size
+          batch = @batches.unsafe_fetch(@used)
+          batch.reuse(draw)
+        else
+          batch = DrawBatch3D.new(draw)
+          @batches << batch
+        end
+        @used += 1
+        batch
+      end
+    end
+
+    protected def reuse(@draw : Draw3D) : Nil
+      @more.try &.clear
+    end
+
+    # How many instances the batch draws.
+    def size : Int32
+      1 + (@more.try(&.size) || 0)
+    end
+
+    # Each instance's transform, in order.
+    def each_transform(& : Garnet::Math::Mat4, Int32 ->) : Nil
+      yield @draw.transform, 0
+      @more.try &.each_with_index { |matrix, i| yield matrix, i + 1 }
+    end
+
+    def transforms : Array(Garnet::Math::Mat4)
+      result = [@draw.transform]
+      @more.try { |more| result.concat(more) }
+      result
+    end
+
+    protected def add(transform : Garnet::Math::Mat4) : Nil
+      (@more ||= Array(Garnet::Math::Mat4).new(4)) << transform
+    end
+
+    alias Key = Tuple(Material3D, UInt64, UInt64, UInt64, UInt64, UInt64)
+
+    # Groups opaque draws that share a mesh and material into instanced
+    # batches, wherever they appear among the other opaque draws: with depth
+    # testing their order does not change the image. Blended draws keep their
+    # order and act as barriers, so nothing is batched across one. Skinned and
+    # surface draws are never batched.
+    def self.collect(draws : Enumerable(Draw3D), pool : Pool? = nil) : Array(self)
+      if pool
+        pool.reset
+        groups, open = pool.groups, pool.open
+      else
+        groups = [] of self
+        open = {} of Key => self
+      end
+      draws.each do |draw|
+        if draw.material.alpha.translucent?
+          open.clear
+          groups << (pool ? pool.take(draw) : new(draw))
+        elsif draw.skin || draw.surface
+          groups << (pool ? pool.take(draw) : new(draw))
+        else
+          key = key(draw)
+          group = open[key]?
+          if group && group.size < MAX_INSTANCES
+            group.add(draw.transform)
+          else
+            group = pool ? pool.take(draw) : new(draw)
+            groups << group
+            open[key] = group
+          end
+        end
+      end
+      groups
+    end
+
+    # Splits batches around a frame's edge-line pass: opaque draws first (they
+    # write the depth the lines are found in), then outline shells and
+    # blended draws in their original order.
+    def self.edge_phases(batches : Array(self)) : Tuple(Array(self), Array(self))
+      batches.partition { |batch| !batch.draw.material.alpha.translucent? && !batch.draw.material.outline? }
+    end
+
+    private def self.key(draw : Draw3D) : Key
+      mesh = draw.mesh
+      {draw.material, mesh.positions.object_id, mesh.indices.object_id, mesh.normals.try(&.object_id) || 0_u64,
+       mesh.uvs.try(&.object_id) || 0_u64, mesh.colors.try(&.object_id) || 0_u64}
+    end
+  end
+
+  # A directional shadow view with its own visibility set.
+  class Shadow3D
+    alias M = Garnet::Math::Mat4
+    alias V = Garnet::Math::Vec3
+    record PointLight, position : V, near : Float32, range : Float32
+    private CUBE_AXES = {
+      {V.new(1_f32, 0_f32, 0_f32), V.new(0_f32, 1_f32, 0_f32)},
+      {V.new(-1_f32, 0_f32, 0_f32), V.new(0_f32, 1_f32, 0_f32)},
+      {V.new(0_f32, 1_f32, 0_f32), V.new(0_f32, 0_f32, -1_f32)},
+      {V.new(0_f32, -1_f32, 0_f32), V.new(0_f32, 0_f32, 1_f32)},
+      {V.new(0_f32, 0_f32, 1_f32), V.new(0_f32, 1_f32, 0_f32)},
+      {V.new(0_f32, 0_f32, -1_f32), V.new(0_f32, 1_f32, 0_f32)},
+    }
+
+    getter view_projection : Garnet::Math::Mat4, target : RenderTarget
+    getter bias : Float32, strength : Float32
+    getter? filtered : Bool
+    MAX_CASCADES = 3
+    @casters : Array(Draw3D)
+    @cascades : Array(Garnet::Math::Mat4)
+    @cascade_splits : Array(Float32)
+    @cascade_blend : Float32
+
+    EMPTY_MATS   = [] of M
+    EMPTY_SPLITS = [] of Float32
+
+    def initialize(@view_projection, @target, casters : Enumerable(Draw3D), @bias = 0.0015_f32, @strength = 1_f32,
+                   @point : PointLight? = nil, *, @filtered = false,
+                   cascades : Enumerable(Garnet::Math::Mat4) = EMPTY_MATS,
+                   cascade_splits : Enumerable(Float32) = EMPTY_SPLITS,
+                   cascade_blend : Float32 = 0.15_f32)
+      unless view_projection.all?(&.finite?) && bias.finite? && bias >= 0 && 0 <= strength <= 1 &&
+             cascade_blend.finite? && 0 <= cascade_blend <= 0.5_f32
+        raise ArgumentError.new("Invalid directional shadow view, bias, or strength")
+      end
+      @cascades = cascades.same?(EMPTY_MATS) ? EMPTY_MATS : cascades.to_a.dup
+      @cascade_splits = cascade_splits.same?(EMPTY_SPLITS) ? EMPTY_SPLITS : cascade_splits.to_a.dup
+      @cascade_blend = cascade_blend
+      unless @cascades.empty?
+        unless (2..MAX_CASCADES).includes?(@cascades.size) && @cascades.all?(&.all?(&.finite?))
+          raise ArgumentError.new("Cascaded shadows require 2..#{MAX_CASCADES} finite view-projection matrices")
+        end
+        unless @cascade_splits.empty? || (@cascade_splits.size == @cascades.size &&
+               @cascade_splits.all? { |s| s.finite? && s > 0 } &&
+               (1...@cascade_splits.size).all? { |i| @cascade_splits[i] > @cascade_splits[i - 1] })
+          raise ArgumentError.new("Cascade splits must be strictly increasing positive distances")
+        end
+      end
+      @casters = casters.select { |draw| Shadow3D.casts?(draw) }
+    end
+
+    private def initialize(@view_projection, @target, *, adopt_casters @casters : Array(Draw3D),
+                           @bias = 0.0015_f32, @strength = 1_f32, @filtered = false)
+      unless view_projection.all?(&.finite?) && bias.finite? && bias >= 0 && 0 <= strength <= 1
+        raise ArgumentError.new("Invalid directional shadow view, bias, or strength")
+      end
+      @point = nil
+      @cascades = EMPTY_MATS
+      @cascade_splits = EMPTY_SPLITS
+      @cascade_blend = 0.15_f32
+    end
+
+    def cascaded? : Bool
+      !@cascades.empty?
+    end
+
+    def cascade_count : Int32
+      @cascades.size
+    end
+
+    def cascade_views : Array(M)
+      @cascades.dup
+    end
+
+    def cascade_splits : Array(Float32)
+      @cascade_splits.dup
+    end
+
+    def cascade_blend : Float32
+      @cascade_blend
+    end
+
+    # Builds a 2- or 3-cascade directional shadow map with PSSM splits and
+    # texel-snapped bounding-sphere orthographic projections fitted to *camera_view_projection*.
+    def self.cascaded(towards_light : V, camera_view_projection : M, resolution : Int32,
+                      casters : Enumerable(Draw3D), *,
+                      near : Number, far : Number,
+                      cascades : Int32 = 3,
+                      lambda : Number = 0.65_f32,
+                      splits : Enumerable(Float32)? = nil,
+                      bias : Number = 0.0015_f32,
+                      strength : Number = 1_f32,
+                      filtered : Bool = true,
+                      blend : Number = 0.15_f32,
+                      depth_padding : Number = 20_f32) : self
+      light_dir = towards_light.normalized? || raise ArgumentError.new("Expected a finite nonzero light direction")
+      inv_vp = camera_view_projection.inverse? || raise ArgumentError.new("Cascaded shadows require an invertible camera")
+      near_f, far_f = near.to_f32, far.to_f32
+      lambda_f, blend_f, pad_f = lambda.to_f32, blend.to_f32, depth_padding.to_f32
+      unless (2..MAX_CASCADES).includes?(cascades) && resolution > 0 &&
+             near_f.finite? && far_f.finite? && 0 <= near_f < far_f &&
+             lambda_f.finite? && 0 <= lambda_f <= 1 &&
+             blend_f.finite? && 0 <= blend_f <= 0.5_f32 &&
+             pad_f.finite? && pad_f >= 0
+        raise ArgumentError.new("Invalid cascaded shadow settings")
+      end
+      split_distances = if custom = splits
+                          list = custom.to_a.dup
+                          unless list.size == cascades && list.all? { |s| s.finite? && s > near_f } &&
+                                 (1...list.size).all? { |i| list[i] > list[i - 1] }
+                            raise ArgumentError.new("Cascade splits must be strictly increasing distances past near")
+                          end
+                          list
+                        else
+                          log_near = near_f > 0 ? near_f.to_f64 : 0.1_f64
+                          Array(Float32).new(cascades) do |i|
+                            p = (i + 1).to_f64 / cascades
+                            c_log = log_near * (far_f.to_f64 / log_near) ** p
+                            c_uni = near_f.to_f64 + (far_f.to_f64 - near_f.to_f64) * p
+                            (lambda_f.to_f64 * c_log + (1.0 - lambda_f.to_f64) * c_uni).to_f32
+                          end
+                        end
+      # Unproject the 4 near (z=0) and 4 far (z=1) corners of the camera frustum.
+      ndc_xy = [{-1_f32, -1_f32}, {1_f32, -1_f32}, {1_f32, 1_f32}, {-1_f32, 1_f32}]
+      unproject = ->(nx : Float32, ny : Float32, nz : Float32) do
+        wx, wy, wz, ww = inv_vp.transform(nx, ny, nz, 1_f32)
+        V.new(wx / ww, wy / ww, wz / ww)
+      end
+      near_corners = ndc_xy.map { |nx, ny| unproject.call(nx, ny, 0_f32) }
+      far_corners = ndc_xy.map { |nx, ny| unproject.call(nx, ny, 1_f32) }
+      up = light_dir.y.abs < 0.99_f32 ? V.new(0_f32, 1_f32, 0_f32) : V.new(0_f32, 0_f32, 1_f32)
+      span = far_f - near_f
+      prev = near_f
+      views = split_distances.map do |split_far|
+        t0 = ((prev - near_f) / span).clamp(0_f32, 1_f32)
+        t1 = ((split_far - near_f) / span).clamp(0_f32, 1_f32)
+        slice = Array(V).new(8)
+        4.times do |k|
+          ray = far_corners[k] - near_corners[k]
+          slice << (near_corners[k] + ray * t0)
+          slice << (near_corners[k] + ray * t1)
+        end
+        cx = slice.sum(&.x) / 8_f32
+        cy = slice.sum(&.y) / 8_f32
+        cz = slice.sum(&.z) / 8_f32
+        center = V.new(cx, cy, cz)
+        radius = slice.max_of { |pt| ::Math.sqrt((pt - center).dot(pt - center).to_f64).to_f32 }
+        radius = {radius, 0.5_f32}.max
+        extent = radius * 2_f32
+        back = radius + pad_f
+        light_view = M.look_at(center + light_dir * back, center, up)
+        # Texel-snap the light-space origin to lock shadow texels in world space.
+        texel = extent / resolution.to_f32
+        ox, oy, _, _ = light_view.transform(0_f32, 0_f32, 0_f32, 1_f32)
+        snap_x = (ox / texel).floor * texel - ox
+        snap_y = (oy / texel).floor * texel - oy
+        ortho = M.orthographic(extent, extent, 0.1_f32, back + radius + pad_f)
+        prev = split_far
+        ortho * M.identity.translate(snap_x, snap_y, 0_f32) * light_view
+      end
+      new(views.first, RenderTarget.new(resolution, resolution), casters, bias.to_f32, strength.to_f32,
+        filtered: filtered, cascades: views, cascade_splits: split_distances, cascade_blend: blend_f)
+    end
+
+    # Builds a cascaded directional shadow map from explicit cascade view-projection matrices.
+    def self.cascaded(views : Enumerable(M), target : RenderTarget, casters : Enumerable(Draw3D), *,
+                      splits : Enumerable(Float32)? = nil,
+                      bias : Number = 0.0015_f32,
+                      strength : Number = 1_f32,
+                      filtered : Bool = true,
+                      blend : Number = 0.15_f32) : self
+      list = views.to_a.dup
+      raise ArgumentError.new("Cascaded shadows require 2..#{MAX_CASCADES} views") unless (2..MAX_CASCADES).includes?(list.size)
+      new(list.first, target, casters, bias.to_f32, strength.to_f32, filtered: filtered,
+        cascades: list, cascade_splits: splits || [] of Float32, cascade_blend: blend.to_f32)
+    end
+
+    protected def self.casts?(draw : Draw3D) : Bool
+      draw.material.casts_shadow? && !draw.material.alpha.translucent? && !draw.surface
+    end
+
+    # :nodoc:
+    # Takes *casters* without copying it (filtering it in place), as
+    # `Frame3D.adopt` does; the caller must never touch it again.
+    def self.adopt(view_projection : M, target : RenderTarget, casters : Array(Draw3D), bias = 0.0015_f32,
+                   strength = 1_f32, *, filtered = false) : self
+      casters.select! { |draw| casts?(draw) }
+      new(view_projection, target, adopt_casters: casters, bias: bias, strength: strength, filtered: filtered)
+    end
+
+    def self.point(position : V, range : Float32, resolution : Int32, casters : Enumerable(Draw3D),
+                   near : Float32 = 0.05_f32, bias : Float32 = 0.0004_f32, strength : Float32 = 1_f32) : self
+      unless position.all?(&.finite?) && near.finite? && range.finite? && 0 < near < range
+        raise ArgumentError.new("Invalid point-light shadow volume")
+      end
+      new(M.identity, RenderTarget.new(resolution, resolution), casters, bias, strength,
+        PointLight.new(position, near, range))
+    end
+
+    def shader_mode : Float32
+      return 2_f32 if @point
+      return filtered? ? 5_f32 : 4_f32 if cascaded?
+      filtered? ? 3_f32 : 1_f32
+    end
+
+    def cascade_uniforms(rect : StaticArray(Float32, 4) = StaticArray[0_f32, 0_f32, 1_f32, 1_f32]) : Array(Float32)
+      data = Array(Float32).new(60, 0_f32)
+      return data unless cascaded?
+      @cascades.each_with_index do |vp, i|
+        data[i * 16, 16] = vp.to_a
+      end
+      @cascade_splits.each_with_index do |split, i|
+        data[48 + i] = split
+      end
+      data[51] = @cascade_blend
+      data[52] = @cascades.size.to_f32
+      data[53] = @bias
+      data[54] = @strength
+      data[55] = filtered? ? 1_f32 : 0_f32
+      data[56, 4] = rect.to_a
+      data
+    end
+
+    def shader_transform : M
+      if point = @point
+        result = M.identity.translate(point.position.x, point.position.y, point.position.z)
+        result[3, 0], result[3, 1] = point.near, point.range
+        result
+      else
+        view_projection
+      end
+    end
+
+    def frames : Array(Frame3D)
+      if point = @point
+        projection = M.perspective((::Math::PI / 2).to_f32, 1_f32, point.near, point.range)
+        CUBE_AXES.map do |forward, up|
+          frame(projection * M.look_at(point.position, point.position + forward, up))
+        end.to_a
+      elsif cascaded?
+        @cascades.map { |vp| frame(vp) }
+      else
+        [frame(view_projection)]
+      end
+    end
+
+    private def frame(projection : M) : Frame3D
+      # Casters usually come already culled to this view: share them then
+      # rather than copying every one.
+      visible = if @casters.all?(&.intersects_clip?(projection))
+                  @casters
+                else
+                  @casters.select(&.intersects_clip?(projection))
+                end
+      Frame3D.adopt(visible, projection, target, Garnet::Color::WHITE, output: Output3D::Depth)
+    end
+  end
+
+  struct Outline3D
+    getter color : Garnet::Color
+    getter blur : GaussianBlur
+
+    def initialize(@color, sigma : Float32 = 2_f32)
+      unless {color.red, color.green, color.blue, color.alpha}.all?(&.finite?) && 0 <= color.alpha <= 1 && sigma > 0
+        raise ArgumentError.new("Invalid 3D outline color or radius")
+      end
+      @blur = GaussianBlur.new(sigma)
+    end
+  end
+
+  # Screen-space ink lines drawn from a color frame's depth, as cel-shaded
+  # games add inner lines to their silhouette outlines: *contour* lines where
+  # a nearer surface overlaps a farther one (an arm over a body, a jaw over a
+  # neck) and *crease* lines where a surface folds by more than
+  # *crease_angle* degrees (a box's edges, a garment's hem).
+  #
+  # Widths are in render-target pixels (times `Frame3D#outline_scale`), so a
+  # line keeps its weight at any distance; contour and crease lines can weigh
+  # differently. *depth_step* is the relative depth jump (of the farther
+  # surface's distance) that counts as a contour. A positive *distance* fades
+  # lines out by that view distance.
+  #
+  # The renderer draws the lines over the frame's opaque draws, then draws
+  # outline shells (`Material3D#outline_pixels`) and blended draws over them,
+  # so shells keep their own silhouette weight and glass stays line-free.
+  struct Edges3D
+    getter color : Garnet::Color
+    getter contour_pixels : Float32, crease_pixels : Float32
+    getter crease_angle : Float32, depth_step : Float32, distance : Float32
+
+    def initialize(@color = Garnet::Color.new(0_f32, 0_f32, 0_f32, 1_f32), contour_pixels : Number = 1.5_f32,
+                   crease_pixels : Number = 1_f32, crease_angle : Number = 45_f32, depth_step : Number = 0.015_f32,
+                   distance : Number = 0_f32)
+      @contour_pixels, @crease_pixels = contour_pixels.to_f32, crease_pixels.to_f32
+      @crease_angle, @depth_step, @distance = crease_angle.to_f32, depth_step.to_f32, distance.to_f32
+      unless {color.red, color.green, color.blue, color.alpha}.all?(&.finite?) && 0 <= color.alpha <= 1 &&
+             @contour_pixels.finite? && @crease_pixels.finite? && @contour_pixels >= 0 && @crease_pixels >= 0 &&
+             0 < @crease_angle < 180 && 0 < @depth_step < 1 && @distance.finite? && @distance >= 0
+        raise ArgumentError.new("Invalid 3D edge line color, width, angle, depth step or distance")
+      end
+    end
+
+    # Shader settings for one frame: crease and contour sample radii in whole
+    # pixels (a crease line spans both sides of the fold, a contour only the
+    # far side), the crease angle's cosine and the fade distance. A zero width
+    # turns that kind of line off.
+    def settings(scale : Float32) : StaticArray(Float32, 4)
+      crease = crease_pixels * scale
+      contour = contour_pixels * scale
+      StaticArray[crease > 0 ? {(crease / 2).round, 1_f32}.max : 0_f32, contour > 0 ? {contour.round, 1_f32}.max : 0_f32,
+        crease > 0 ? ::Math.cos(crease_angle * ::Math::PI / 180).to_f32 : -2_f32, distance]
+    end
+
+    # Premultiplied line color.
+    def premultiplied : StaticArray(Float32, 4)
+      StaticArray[color.red * color.alpha, color.green * color.alpha, color.blue * color.alpha, color.alpha]
+    end
+  end
+
+  # GLSL source of the shared edge-line functions (see `Edges3D`).
+  EDGES_GLSL = {{ read_file("#{__DIR__}/../../shaders/edges3d.glsl") }}
+
+  # Screen-space horizon ambient occlusion (GTAO) drawn from a color frame's
+  # opaque depth with a depth-aware bilateral blur, grounding geometry corners,
+  # seams, eaves, and contact shadows before outline shells and blended draws.
+  struct SSAO3D
+    getter radius : Float32
+    getter intensity : Float32
+    getter bias : Float32
+    getter distance : Float32
+    getter samples : Int32
+
+    def initialize(radius : Number = 0.8_f32, intensity : Number = 0.65_f32,
+                   bias : Number = 0.04_f32, distance : Number = 0_f32,
+                   @samples : Int32 = 8)
+      @radius = radius.to_f32
+      @intensity = intensity.to_f32
+      @bias = bias.to_f32
+      @distance = distance.to_f32
+      unless @radius.finite? && @radius > 0 &&
+             @intensity.finite? && 0 <= @intensity <= 2 &&
+             @bias.finite? && 0 <= @bias < 1 &&
+             @distance.finite? && @distance >= 0 &&
+             4 <= @samples <= 32
+        raise ArgumentError.new("Invalid 3D SSAO radius, intensity, bias, distance, or sample count")
+      end
+    end
+
+    def settings : StaticArray(Float32, 4)
+      StaticArray[radius, intensity, bias, distance]
+    end
+  end
+
+  # GLSL source of the shared SSAO functions (see `SSAO3D`).
+  SSAO_GLSL = {{ read_file("#{__DIR__}/../../shaders/ssao3d.glsl") }}
+
+  # World-space clipping half-space `dot(normal, worldPosition) + offset >= 0`.
+  # Fragments with `dot(normal, worldPosition) + offset < 0` are discarded,
+  # enabling planar reflections (e.g. water clipped to `y >= water_y`).
+  struct ClipPlane3D
+    getter normal : Garnet::Math::Vec3
+    getter offset : Float32
+
+    def initialize(normal : Garnet::Math::Vec3, offset : Number)
+      length = ::Math.sqrt(normal.dot(normal).to_f64).to_f32
+      offset = offset.to_f32
+      unless normal.all?(&.finite?) && length.finite? && length > 0 && offset.finite?
+        raise ArgumentError.new("Clip plane requires a finite nonzero normal and finite offset")
+      end
+      @normal = Garnet::Math::Vec3.new(normal.x / length, normal.y / length, normal.z / length)
+      @offset = offset / length
+    end
+
+    # Builds a clip plane passing through *point* that keeps the side pointed to by *normal*.
+    def self.from_point(point : Garnet::Math::Vec3, normal : Garnet::Math::Vec3) : self
+      raise ArgumentError.new("Clip plane point must be finite") unless point.all?(&.finite?)
+      unit = normal.normalized? || raise ArgumentError.new("Clip plane requires a finite nonzero normal")
+      new(unit, -unit.dot(point))
+    end
+
+    # Keeps fragments with `world.y >= y` (e.g. geometry above a horizontal water plane).
+    def self.above_y(y : Number) : self
+      new(Garnet::Math::Vec3.new(0_f32, 1_f32, 0_f32), -y.to_f32)
+    end
+
+    # Keeps fragments with `world.y <= y`.
+    def self.below_y(y : Number) : self
+      new(Garnet::Math::Vec3.new(0_f32, -1_f32, 0_f32), y.to_f32)
+    end
+
+    def to_a : StaticArray(Float32, 4)
+      StaticArray[normal.x, normal.y, normal.z, offset]
+    end
+
+    # Reflects *point* across this plane.
+    def reflect_point(point : Garnet::Math::Vec3) : Garnet::Math::Vec3
+      d = 2_f32 * (normal.dot(point) + offset)
+      Garnet::Math::Vec3.new(point.x - d * normal.x, point.y - d * normal.y, point.z - d * normal.z)
+    end
+
+    # Householder planar reflection matrix `R` across this plane (`R * R == I`).
+    def reflection_matrix : Garnet::Math::Mat4
+      nx, ny, nz, d = normal.x, normal.y, normal.z, offset
+      m = Garnet::Math::Mat4.identity
+      m[0, 0] = 1_f32 - 2_f32 * nx * nx
+      m[0, 1] = -2_f32 * nx * ny
+      m[0, 2] = -2_f32 * nx * nz
+      m[0, 3] = -2_f32 * nx * d
+      m[1, 0] = -2_f32 * ny * nx
+      m[1, 1] = 1_f32 - 2_f32 * ny * ny
+      m[1, 2] = -2_f32 * ny * nz
+      m[1, 3] = -2_f32 * ny * d
+      m[2, 0] = -2_f32 * nz * nx
+      m[2, 1] = -2_f32 * nz * ny
+      m[2, 2] = 1_f32 - 2_f32 * nz * nz
+      m[2, 3] = -2_f32 * nz * d
+      m
+    end
+  end
+
+  record BoundShadow3D, light_index : Int32, settings : Shadow3D
+
+  # Device-independent snapshot. Draw order remains authoritative for blended materials.
+  class Frame3D
+    include Indexable(Draw3D)
+
+    getter view_projection : Garnet::Math::Mat4
+    getter target : RenderTarget
+    getter clear : Garnet::Color
+    getter environment : Environment3D
+    getter eye : Garnet::Math::Vec3
+    getter shadow : Shadow3D?
+    getter output : Output3D
+    getter outline : Outline3D?
+    # Multiplies every draw's `Material3D#outline_pixels`, so one set of
+    # materials keeps the same look across render resolutions and pixel densities.
+    getter outline_scale : Float32 = 1_f32
+    # Screen-space contour and crease lines over the opaque draws (color frames only).
+    getter edges : Edges3D?
+    # Screen-space ambient occlusion over the opaque draws (color frames only).
+    getter ssao : SSAO3D?
+    # Optional world-space clipping plane (fragments on the negative side are discarded).
+    getter clip_plane : ClipPlane3D?
+    # Flips front-face winding for mirrored cameras (such as planar reflections).
+    getter? flip_cull : Bool
+    MAX_BOUND_SHADOWS = 4
+    @shadows : Array(BoundShadow3D)
+
+    def initialize(draws : Enumerable(Draw3D), @view_projection, @target,
+                   @clear = Garnet::Color.new(0_f32, 0_f32, 0_f32, 0_f32), *,
+                   @environment = Environment3D::DEFAULT, @eye = Garnet::Math::Vec3.new,
+                   @shadow = nil, @outline = nil, @output = Output3D::Color,
+                   shadows : Enumerable(BoundShadow3D) = [] of BoundShadow3D, outline_scale : Number = 1_f32,
+                   @edges : Edges3D? = nil, @ssao : SSAO3D? = nil,
+                   @clip_plane : ClipPlane3D? = nil, @flip_cull : Bool = false)
+      @outline_scale = Frame3D.check_outline_scale(outline_scale)
+      raise ArgumentError.new("Edge lines need a color frame") if edges && !output.color?
+      raise ArgumentError.new("SSAO needs a color frame") if ssao && !output.color?
+      unless view_projection.all?(&.finite?) && eye.all?(&.finite?) && {clear.red, clear.green, clear.blue, clear.alpha}.all?(&.finite?)
+        raise ArgumentError.new("3D camera and clear color must be finite")
+      end
+      raise ArgumentError.new("Depth and mask passes cannot contain auxiliary passes") if !output.color? && (shadow || outline)
+      if target.format.hdr? && (!output.color? || outline)
+        raise ArgumentError.new("HDR frames require color output without a silhouette pass")
+      end
+      @shadows = shadows.same?(EMPTY_SHADOWS) ? EMPTY_SHADOWS : shadows.to_a.dup
+      unless @shadows.empty?
+        indices = @shadows.map(&.light_index)
+        unless output.color? && !shadow && indices.size <= MAX_BOUND_SHADOWS && indices.uniq.size == indices.size &&
+               indices.all? { |index| 0 <= index < environment.light_count }
+          raise ArgumentError.new("Bound shadows require unique active light indices and a color frame")
+        end
+        if @shadows.count(&.settings.cascaded?) > 1
+          raise ArgumentError.new("At most one bound shadow may be cascaded")
+        end
+      end
+      @draws = draws.same?(EMPTY_DRAWS) ? EMPTY_DRAWS : draws.to_a.dup
+    end
+
+    EMPTY_DRAWS   = [] of Draw3D
+    EMPTY_SHADOWS = [] of BoundShadow3D
+
+    # :nodoc:
+    # Builds a frame that owns *draws* without copying them. The caller
+    # hands the array over and must never modify it again, because the frame
+    # may already be in use by a render thread. Draws are 472-byte values,
+    # so the copy `.new` makes is significant for large scenes.
+    def self.adopt(draws : Array(Draw3D), view_projection : Garnet::Math::Mat4, target : RenderTarget,
+                   clear : Garnet::Color = Garnet::Color.new(0_f32, 0_f32, 0_f32, 0_f32), **options) : self
+      frame = new(EMPTY_DRAWS, view_projection, target, clear, **options)
+      frame.adopt_draws(draws)
+      frame
+    end
+
+    protected def adopt_draws(@draws : Array(Draw3D)) : Nil
+    end
+
+    # Sets `#outline_scale`, for frames built elsewhere (such as by a scene).
+    def outline_scale=(scale : Number) : Number
+      @outline_scale = Frame3D.check_outline_scale(scale)
+    end
+
+    # Sets `#edges`, for frames built elsewhere (such as by a scene).
+    def edges=(edges : Edges3D?) : Edges3D?
+      raise ArgumentError.new("Edge lines need a color frame") if edges && !output.color?
+      @edges = edges
+    end
+
+    # Sets `#ssao`, for frames built elsewhere (such as by a scene).
+    def ssao=(ssao : SSAO3D?) : SSAO3D?
+      raise ArgumentError.new("SSAO needs a color frame") if ssao && !output.color?
+      @ssao = ssao
+    end
+
+    # Sets `#clip_plane`, for frames built elsewhere (such as by a scene).
+    def clip_plane=(plane : ClipPlane3D?) : ClipPlane3D?
+      @clip_plane = plane
+    end
+
+    # Sets `#flip_cull`, for mirrored reflection frames.
+    def flip_cull=(value : Bool) : Bool
+      @flip_cull = value
+    end
+
+    # Packed `(nx, ny, nz, offset)` clip plane uniform, or all zeros when disabled.
+    def clip_plane_uniform : StaticArray(Float32, 4)
+      if plane = @clip_plane
+        plane.to_a
+      else
+        StaticArray[0_f32, 0_f32, 0_f32, 0_f32]
+      end
+    end
+
+    # Builds a mirrored planar reflection frame across *plane*, clipping
+    # fragments on the negative side (`dot(normal, worldPosition) + offset < 0`)
+    # and flipping front-face winding so single-sided meshes cull correctly.
+    def reflection(plane : ClipPlane3D, target : RenderTarget = @target, *,
+                   draws : Enumerable(Draw3D)? = nil, clear : Garnet::Color = @clear,
+                   edges : Edges3D? = nil, ssao : SSAO3D? = nil) : self
+      raise ArgumentError.new("Reflections need a color frame") unless output.color?
+      reflected_vp = view_projection * plane.reflection_matrix
+      reflected_eye = plane.reflect_point(eye)
+      if custom = draws
+        self.class.new(custom, reflected_vp, target, clear, environment: environment, eye: reflected_eye,
+          shadow: shadow, shadows: @shadows, outline_scale: outline_scale, edges: edges, ssao: ssao,
+          clip_plane: plane, flip_cull: !flip_cull?)
+      else
+        self.class.adopt(@draws, reflected_vp, target, clear, environment: environment, eye: reflected_eye,
+          shadow: shadow, shadows: @shadows, outline_scale: outline_scale, edges: edges, ssao: ssao,
+          clip_plane: plane, flip_cull: !flip_cull?)
+      end
+    end
+
+    # The inverse of `#view_projection`, from [0, 1]-depth NDC to world space,
+    # for reconstructing positions from depth.
+    def inverse_view_projection : Garnet::Math::Mat4
+      view_projection.inverse? || raise ArgumentError.new("Edge lines need an invertible camera")
+    end
+
+    protected def self.check_outline_scale(scale : Number) : Float32
+      scale = scale.to_f32
+      raise ArgumentError.new("Expected a finite nonnegative 3D outline scale") unless scale.finite? && scale >= 0
+      scale
+    end
+
+    # The screen-space width of *material*'s outline in this frame, in target pixels.
+    def outline_pixels(material : Material3D) : Float32
+      output.depth? ? 0_f32 : material.outline_pixels * outline_scale
+    end
+
+    def shadows : Array(BoundShadow3D)
+      @shadows.dup
+    end
+
+    def draws : Indexable(Draw3D)
+      self
+    end
+
+    def size : Int32
+      @draws.size
+    end
+
+    def unsafe_fetch(index : Int) : Draw3D
+      @draws.unsafe_fetch(index)
+    end
+
+    # Automatic planar reflection pass configuration attached to a `Frame3D`.
+    # When set and at least one draw has `Material3D#receives_planar_reflection?`,
+    # `Renderer` renders the clipped mirrored reflection pass first and injects
+    # that texture into every reflective draw automatically.
+    record PlanarReflection, plane : ClipPlane3D, width : Int32 = 512, height : Int32 = 288,
+      clear : Garnet::Color? = nil
+
+    property planar_reflection : PlanarReflection? = nil
+
+    # Returns a copy of this frame with *texture* bound to every draw whose
+    # material has `Material3D#receives_planar_reflection?`.
+    def with_reflection_texture(texture : Texture) : self
+      replaced = @draws.map do |draw|
+        if draw.material.receives_planar_reflection?
+          Draw3D.new(draw.mesh, draw.transform, material: draw.material.with_texture(texture),
+            surface: draw.surface, skin: draw.skin, highlighted: draw.highlighted?)
+        else
+          draw
+        end
+      end
+      self.class.adopt(replaced, view_projection, target, clear, environment: environment, eye: eye,
+        shadow: shadow, shadows: @shadows, output: output, outline: outline, outline_scale: outline_scale,
+        edges: edges, ssao: ssao, clip_plane: clip_plane, flip_cull: flip_cull?)
+    end
+
+    def outline_mask : self?
+      return unless outline && any? { |draw| draw.highlighted? && !draw.material.alpha.translucent? }
+      mask = compact_map do |draw|
+        style = draw.material
+        next if style.alpha.translucent?
+        value = draw.highlighted? ? 1_f32 : 0_f32
+        tint = Garnet::Color.new(value, value, value, style.tint.alpha)
+        material = Material3D.new(tint, style.texture, style.sampler, style.alpha, style.cutoff, true,
+          style.double_sided?, style.region, outline_pixels: style.outline_pixels, outline_distance: style.outline_distance)
+        Draw3D.new(draw.mesh, draw.transform, material: material, surface: draw.surface, skin: draw.skin)
+      end
+      self.class.new(mask, view_projection, target, output: Output3D::Mask, outline_scale: outline_scale)
+    end
+
+    # Builds a depth-only frame (`Output3D::Depth`) for the opaque and cutout
+    # draws in this frame, encoded into 24-bit RGB cleared to far depth (1.0).
+    # Suitable as the depth input to `DepthOfField` and custom depth shaders.
+    def depth_frame(target : RenderTarget = RenderTarget.new(@target.width, @target.height)) : self
+      opaque = if @draws.none?(&.material.alpha.translucent?)
+                 @draws
+               else
+                 @draws.reject(&.material.alpha.translucent?)
+               end
+      self.class.adopt(opaque, view_projection, target, Garnet::Color::WHITE, output: Output3D::Depth,
+        outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+    end
+  end
+end
