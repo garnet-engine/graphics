@@ -1,0 +1,14 @@
+{
+  "namespace": "Garnet::Graphics::Shaders",
+  "crystal": "../src/garnet-graphics/shaders",
+  "programs": [
+    "mesh3d.slang",
+    "stylized_lit.slang",
+    "lit_sprite.slang",
+    "terrain_splat.slang",
+    "stylized_water.slang",
+    "foliage_wind.slang",
+    "fire_particle.slang",
+    "light_shaft.slang"
+  ]
+}

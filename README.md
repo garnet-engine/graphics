@@ -425,46 +425,103 @@ its weight at any distance:
 - `Frame3D#outline_scale` multiplies both kinds of width, so one set of
   materials looks the same at any render resolution or pixel density.
 
-A custom `Fragment3D` can carry the backend artifacts and keep the material's
-vertex stage, alpha/depth state, and four custom float parameters. Provide
-MSL source for Metal, GLSL 330 source for OpenGL/GLES, or a compiled SPIR-V
-module with a `main` entry for Vulkan. All fragments that blend must return
+### Custom fragment programs
+
+A custom `Fragment3D` replaces a material's fragment stage and keeps its
+vertex stage, alpha/depth state and textures. Write it once in
+[Slang](https://shader-slang.org): every renderer (OpenGL, OpenGL ES, Metal
+and Vulkan) runs the same program. All fragments that blend must return
 premultiplied linear RGBA.
 
-- A `Mesh3D` may carry optional per-vertex linear RGBA `colors`. The built-in
-  shading multiplies them into the material tint and alpha, so one mesh and
-  one material can hold many colours and draw in a single call. Custom OpenGL
-  fragments declare `in vec4 vertexColor;` to read them; Metal fragments read
-  `input.vertex_color`. The Vulkan backend does not read vertex colours yet.
-- OpenGL programs can concatenate `Graphics::LIGHTING_GLSL` after their
-  `#version` line to read the scene's lighting. It provides:
+```slang
+// shaders/glow.slang
+import garnet.lighting;
+
+struct GlowParameters {
+    [Color] [Label("Glow colour")] float3 color;
+    [Range(0, 4)] float strength;
+};
+
+[[vk::binding(9, 0)]] ConstantBuffer<GlowParameters> parameters;
+
+[shader("fragment")]
+float4 glowFragment(Varyings input) : SV_Target {
+    float3 rgb = garnetFog(parameters.color * parameters.strength, input.worldPosition);
+    return float4(rgb, 1.0);
+}
+```
+
+List the program in the directory's `shaders.json` and run
+`garnet shaders build shaders` (see the [shader compiler](../shader-compiler/README.md)).
+That writes every backend's code and a Crystal module with the entry point
+and a typed parameter struct:
+
+```crystal
+GLOW = Graphics::Fragment3D.new(Shaders::Glow::GLOW_FRAGMENT, Shaders::Glow::GlowParameters)
+
+parameters = Shaders::Glow::GlowParameters.new
+parameters.color = StaticArray[1_f32, 0.6_f32, 0.2_f32]
+parameters.strength = 2_f32
+material = Graphics::Material3D.new(program: GLOW, parameters: Graphics::ShaderParameters.new(parameters))
+```
+
+- `import garnet.mesh3d` gives the per-draw `Draw3D` block (`draw.tint`,
+  `draw.material`, `draw.environment`, ...), the textures (`base`,
+  `normalMap`, `shadowImage`, `sceneDepthImage`, ...) and the varyings
+  (`input.worldPosition`, `worldNormal`, `texcoord`, `vertexColor`, the
+  `position` in window coordinates). See
+  [shaders/garnet/mesh3d.slang](shaders/garnet/mesh3d.slang) for the bindings.
+- `import garnet.lighting` adds the scene helpers:
   - `garnetLightCount()`, `garnetLight(i, worldPosition, out direction, out radiance)`
     and `garnetDirectional(i)` for the lights
   - `garnetAmbient()` and `garnetEyePosition()`
-  - `garnetShadowVisibility(worldPosition)` for the directional `ShadowView3D`
-  - `garnetFog(rgb, worldPosition)` for distance and ground fog
-  - `garnetFogColor(view)`, the sunlit distance-fog colour along a unit view
-    direction, for a sky to meet the fog at its horizon
+  - `garnetShadowVisibility(worldPosition)` and the soft
+    `garnetShadowPCSS(worldPosition, normal, sunDirection, input.position.xy)`
+  - `garnetFog(rgb, worldPosition)` and `garnetFogColor(view)` for distance
+    and ground fog
+  - `garnetSoftFade`, `garnetSceneDepth` and `garnetSceneDepthDistance` for
+    materials that read the opaque scene depth (`reads_scene_depth: true`)
+  - `garnetTime()`, `garnetWind()` and `garnetInteractor()` from `Environment3D`
+  - `garnetBaseUV(input.texcoord)`, the base texture coordinate with the
+    material's texture region applied
 
   With these, a program can implement its own lighting model, such as banded
-  cel shading, without depending on the renderer's internal uniform layout.
-- Metal programs get the same helpers automatically. Add
-  `GARNET_LIGHTING_PARAMETERS` to `mesh3d_fragment`'s parameters and pass
-  `GARNET_LIGHTS` to `garnetLight`/`garnetLightCount`, `GARNET_SHADOW` to
-  `garnetShadowVisibility`, and `garnet_environment` to `garnetAmbient`,
-  `garnetEyePosition`, `garnetFog` and `garnetFogColor`. The vertex input carries
-  `vertex_color`.
-- Metal uses `mesh3d_fragment(Mesh3DVertex input [[stage_in]])` with custom
-  parameters at fragment buffer 4. Additional built-in bindings are defined
-  in [mesh3d.metal](../renderer-metal/shaders/mesh3d.metal).
-- OpenGL/GLES links the fragment to the shared vertex stage. Declare
-  `uniform vec4 userParameters` and the needed `worldPosition`,
-  `worldNormal`, or `texcoord` varyings. The renderer supplies the GLES
-  version directive and precision declarations.
-- Vulkan uses the vertex locations and std140 block defined in
-  [mesh3d.vert](../renderer-vulkan/shaders/mesh3d.vert). The material texture
-  and encoded shadow depth use set 0, bindings 0 and 1 respectively. The
-  draw block uses set 0, binding 2.
+  cel shading, without depending on the renderer's internals.
+- The screen-space derivative `ddyUp` points toward the top of the image on
+  every backend, and textures a renderer stores bottom-up are flagged in
+  `draw.options` and `draw.mapFlags` (use `garnetBaseUV`, `orientedUV` and
+  `shadowAtlasUV`), so derivative-based normals and texture lookups agree
+  across backends.
+- A `Mesh3D` may carry optional per-vertex linear RGBA `colors`. The built-in
+  shading multiplies them into the material tint and alpha, so one mesh and
+  one material can hold many colours and draw in a single call. Custom
+  programs read them as `input.vertexColor`.
+- The parameter struct's `[Label]`, `[Range]`, `[Color]` and `[Toggle]`
+  attributes reach `Fragment3D#parameter_fields`.
+  `SceneData::ShaderMaterials.register` turns them into an inspector schema,
+  so the parameters are edited and saved like any component's.
+- To use a backend-specific feature, pass hand-written code for one backend:
+  `Fragment3D.new(entry, metal: source)` (also `metal_ios:`, `glsl:`,
+  `essl:`). Start from the generated file and keep its interface: entry
+  point name, varyings, bindings and blocks.
+
+### Built-in shader programs
+
+The built-in 3D mesh program ([shaders/mesh3d.slang](shaders/mesh3d.slang))
+and the `Materials3D` programs (`stylized_lit.slang`, `lit_sprite.slang`,
+`terrain_splat.slang`, `stylized_water.slang`, `foliage_wind.slang`,
+`fire_particle.slang`, `light_shaft.slang`) are written in Slang on the
+modules in [shaders/garnet](shaders/garnet). `garnet shaders build graphics/shaders`
+compiles them for Vulkan (SPIR-V), Metal (macOS and iOS) and OpenGL/GLES
+(GLSL 330, ESSL 300) into [shaders/generated](shaders/generated), and
+regenerates the modules in [src/garnet-graphics/shaders](src/garnet-graphics/shaders).
+`Graphics::Shaders::Mesh3D::Draw3D` is the typed std140 packer for the
+per-draw block, which `Mesh3DUniforms` fills for every renderer. The outputs
+are committed, so building Garnet needs no shader compiler. Run the command
+after editing a `.slang` file, and `garnet shaders build graphics/shaders --check`
+to confirm the committed outputs are current. See the
+[shader compiler](../shader-compiler/README.md) for the translation rules and
+checks.
 
 Use `Surface3D` to render a 2D drawing onto a mesh and `View3DOp` to place a
 3D frame in a drawing. Both can nest with existing composition operations.

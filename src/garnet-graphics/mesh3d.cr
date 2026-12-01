@@ -77,34 +77,85 @@ module Garnet::Graphics
     end
   end
 
-  # Backend artifacts share the renderer's vertex stage and material input layout.
+  # A fragment program for 3D meshes, compiled from a Slang fragment entry
+  # point that imports `garnet.mesh3d` (or `garnet.lighting`). Every renderer
+  # pairs it with the shared `Shaders::Mesh3D::MESH3D_VERTEX` stage.
+  #
+  # Build one from a module that `garnet shaders build` generated, with the
+  # program's parameter struct when it declares one at binding 9:
+  #
+  # ```slang
+  # import garnet.lighting;
+  # struct GlowParameters { [Color] float3 color; [Range(0, 4)] float strength; };
+  # [[vk::binding(9, 0)]] ConstantBuffer<GlowParameters> parameters;
+  # [shader("fragment")] float4 glowFragment(Varyings input) : SV_Target { ... }
+  # ```
+  #
+  # ```
+  # GLOW = Graphics::Fragment3D.new(Shaders::Glow::GLOW_FRAGMENT, Shaders::Glow::GlowParameters)
+  # ```
+  #
+  # *metal*, *metal_ios*, *glsl* and *essl* replace one backend's generated
+  # source by hand-written code, for language-specific features. A
+  # replacement keeps the generated interface: the same entry point name
+  # (`metal_function` for Metal), varyings, bindings and blocks; start from
+  # the generated file.
   class Fragment3D
-    getter metal : String?, glsl : String?
-    @spirv : Bytes?
+    # The entry point name, which Vulkan pipelines select in `#spirv`.
+    getter name : String
+    getter metal : String, metal_ios : String, metal_function : String
+    getter glsl : String, essl : String
+    # Bytes of the parameter block at binding 9, or 0 without one.
+    getter parameter_size : Int32
+    getter parameter_fields : Array(ShaderField)
+    @spirv : Bytes
 
-    def initialize(*, @metal = nil, @glsl = nil, spirv : Bytes? = nil)
-      if spirv && (spirv.size < 20 || spirv.size % 4 != 0 || IO::ByteFormat::LittleEndian.decode(UInt32, spirv) != 0x07230203_u32)
-        raise ArgumentError.new("Invalid SPIR-V fragment artifact")
-      end
-      @spirv = spirv.try(&.dup)
-      raise ArgumentError.new("Expected at least one fragment shader artifact") unless metal || glsl || spirv
+    def self.new(entry, parameters : P.class, *, metal : String? = nil, metal_ios : String? = nil,
+                 glsl : String? = nil, essl : String? = nil) forall P
+      fields = P::FIELDS.map { |field| ShaderField.new(field.name, field.type, field.offset, field.count, field.attributes) }
+      new(entry, P::SIZE, fields, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl)
     end
 
-    def spirv : Bytes?
-      @spirv.try(&.dup)
+    def self.new(entry, *, metal : String? = nil, metal_ios : String? = nil, glsl : String? = nil, essl : String? = nil)
+      new(entry, 0, [] of ShaderField, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl)
+    end
+
+    protected def initialize(entry, @parameter_size : Int32, @parameter_fields : Array(ShaderField), *,
+                             metal : String?, metal_ios : String?, glsl : String?, essl : String?)
+      raise ArgumentError.new("#{entry.name} is a #{entry.stage} entry point, not a fragment one") unless entry.stage == :fragment
+      spirv = entry.spirv
+      if spirv.size < 20 || spirv.size % 4 != 0 || IO::ByteFormat::LittleEndian.decode(UInt32, spirv) != 0x07230203_u32
+        raise ArgumentError.new("Invalid SPIR-V in #{entry.name}")
+      end
+      raise ArgumentError.new("Shader parameter size must be a multiple of 16") unless parameter_size >= 0 && parameter_size % 16 == 0
+      @name = entry.name
+      @spirv = spirv.dup
+      @metal = metal || entry.metal
+      @metal_ios = metal_ios || entry.metal_ios
+      @metal_function = entry.metal_function
+      @glsl = glsl || entry.glsl
+      @essl = essl || entry.essl
+    end
+
+    def spirv : Bytes
+      @spirv.dup
+    end
+
+    # Calls the block with the SPIR-V words without copying them; the block must not keep or change them.
+    def with_spirv(& : Bytes -> T) : T forall T
+      yield @spirv
+    end
+
+    # The field named *name*, or nil.
+    def parameter_field?(name : String) : ShaderField?
+      parameter_fields.find(&.name.==(name))
+    end
+
+    # Zeroed parameters for this program, or nil when it takes none.
+    def default_parameters : ShaderParameters?
+      ShaderParameters.zeroed(parameter_size) if parameter_size > 0
     end
   end
-
-  PHYSICAL_LIGHT_SOURCE = {{ read_file("#{__DIR__}/../../shaders/physical3d.glsl") }}
-
-  # GLSL 330 / ES 3.0 scene-lighting interface for custom OpenGL fragment programs.
-  # It declares the lighting uniforms and the garnetLight, garnetShadowVisibility,
-  # garnetAmbient, garnetEyePosition and garnetFog helpers.
-  LIGHTING_GLSL = {{ read_file("#{__DIR__}/../../shaders/lighting330.glsl") }}
-
-  # The same interface for custom Metal fragment programs, which the Metal
-  # renderer compiles together with its 3D vertex stage.
-  LIGHTING_METAL = {{ read_file("#{__DIR__}/../../shaders/lighting.metal") }}
 
   record MaterialMap3D, texture : Texture, sampler : Sampler3D = Sampler3D.new
 
@@ -166,7 +217,8 @@ module Garnet::Graphics
     getter? unlit : Bool, double_sided : Bool, casts_shadow : Bool
     getter program : Fragment3D?
     getter physical : PhysicalMaterial3D?
-    getter parameters : StaticArray(Float32, 4)
+    # The values of *program*'s parameter block; nil when it declares none.
+    getter parameters : ShaderParameters?
     # Screen-space outline width in render-target pixels; 0 draws the mesh as is.
     getter outline_pixels : Float32
     # View distance beyond which the outline thins with distance; 0 never thins.
@@ -182,7 +234,7 @@ module Garnet::Graphics
 
     def initialize(@tint = Garnet::Color::WHITE, @texture = nil, @sampler = Sampler3D.new,
                    @alpha = Alpha3D::Opaque, cutoff : Number = 0.5_f32, @unlit = false, @double_sided = true,
-                   @region = nil, @program = nil, @parameters = StaticArray(Float32, 4).new(0_f32),
+                   @region = nil, @program = nil, @parameters = nil,
                    @casts_shadow = true, @physical = nil, outline_pixels : Number = 0_f32,
                    outline_distance : Number = 0_f32, soft_depth : Number = 0_f32,
                    reads_scene_depth : Bool = false, depth_write : Bool? = nil,
@@ -207,16 +259,34 @@ module Garnet::Graphics
              0 <= tint.alpha <= 1 && 0 <= cutoff <= 1
         raise ArgumentError.new("Expected finite 3D material values and alpha and cutoff in 0..1")
       end
-      raise ArgumentError.new("3D shader parameters must be finite") unless parameters.all?(&.finite?)
+      check_parameters
       @texture ||= region.try(&.texture)
       if atlas = region
         raise ArgumentError.new("3D region must refer to the material's texture") unless @texture.not_nil!.resource.same?(atlas.texture.resource)
       end
     end
 
+    private def check_parameters : Nil
+      size = program.try(&.parameter_size) || 0
+      if values = parameters
+        raise ArgumentError.new("Shader parameters need a program that declares them") if size == 0
+        raise ArgumentError.new("#{program.not_nil!.name} takes #{size} bytes of parameters, not #{values.size}") unless values.size == size
+      elsif size > 0
+        @parameters = program.not_nil!.default_parameters
+      end
+    end
+
     def with_texture(texture : Texture) : self
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, program: program, parameters: parameters,
         casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?)
+    end
+
+    # This material drawn by fragment *program* with *parameters* (its defaults when nil).
+    def with_program(program : Fragment3D?, parameters : ShaderParameters? = nil) : self
+      self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
+        parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?)
     end
@@ -342,6 +412,11 @@ module Garnet::Graphics
 
     def packed_matrices : Array(Float32)
       @matrices.flat_map(&.to_a)
+    end
+
+    # Yields each joint matrix with its index.
+    def each_matrix(& : Garnet::Math::Mat4, Int32 ->) : Nil
+      @matrices.each_with_index { |matrix, index| yield matrix, index }
     end
 
     # Yields each packed float with its index without allocating.
