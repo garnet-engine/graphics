@@ -672,141 +672,185 @@ module Garnet::Graphics
       end
     end
 
+    # Each operation kind with temporaries of its own is appended out of line:
+    # inlined, they all shared this method's stack frame (about 40 KB), and
+    # nested clips and pictures recurse through it, which overflowed the
+    # editor's render thread (512 KB of stack on macOS).
     private def append_drawing(drawing : Drawing, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32)
       drawing.each do |operation|
         case operation
         when PrimitiveOp
-          matrix = projection * operation.transform
-          origin = matrix.transform(0_f32, 0_f32)
-          xaxis = matrix.transform(1_f32, 0_f32)
-          yaxis = matrix.transform(0_f32, 1_f32)
-          scale = {((xaxis[0] - origin[0])*target.width/2).abs + ((xaxis[1] - origin[1])*target.height/2).abs,
-                   ((yaxis[0] - origin[0])*target.width/2).abs + ((yaxis[1] - origin[1])*target.height/2).abs, 0.0001_f32}.max
-          pixels = Garnet::Math::Mat4.identity.scale(target.width.to_f32/(2*pixel_scale), -target.height.to_f32/(2*pixel_scale)).translate(1_f32, -1_f32) * matrix
-          operation.primitive.each_draw(0.25 / scale, pixels) do |draw|
-            draw.transform = projection * operation.transform * draw.transform
-            draws << draw
-          end
+          append_primitive(operation, target, projection, draws, pixel_scale, mark)
         when PatternOp
-          texture = render_content(operation.content, operation.target, 2, true)
-          pattern = ImagePattern.new(TextureRegion.new(texture), operation.mapping)
-          painted = PatternPrimitive.new(operation.primitive, pattern)
-          append_drawing(Drawing.new([PrimitiveOp.new(painted, operation.transform).as(DrawingOp)]), target, projection, draws, pixel_scale, mark)
-          collapse_segment(draws, target, mark)
+          append_pattern(operation, target, projection, draws, pixel_scale, mark)
         when PictureOp
           append_drawing(operation.content, target, projection * operation.transform, draws, pixel_scale, mark)
         when RectangleClipOp
           append_rectangle_clip(operation, target, projection, draws, pixel_scale, mark)
         when SurfaceOp
-          texture = render_content(operation.content, operation.target, 2, true)
-          draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
-          collapse_segment(draws, target, mark)
+          append_surface(operation, target, projection, draws, pixel_scale, mark)
         when View3DOp
-          frame = operation.frame
-          if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
-            refl_draws = frame.reject { |d| d.material.receives_planar_reflection? || d.material.alpha.translucent? }
-            refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format)
-            refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
-            refl_tex = render_transient_3d(refl_frame)
-            frame = frame.with_reflection_texture(refl_tex)
-          end
-          texture = render_transient_3d(frame)
-          draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
-          collapse_segment(draws, target, mark)
+          append_view3d(operation, target, projection, draws, pixel_scale, mark)
         when BlendOp
-          content = render_drawing_pass(operation.content, target, projection, pixel_scale)
-          if operation.mode.normal?
-            draws << surface_draw(content)
-            collapse_segment(draws, target, mark)
-          else
-            backdrop = render_transient(draws, target)
-            combined = render_transient([effect_draw(content, BlendPass.new(backdrop, operation.mode))], target)
-            transient_targets.release_since(mark, keep: combined)
-            draws.clear
-            draws << surface_draw(combined)
-          end
+          append_blend(operation, target, projection, draws, pixel_scale, mark)
         when DisplacementOp
-          map = render_drawing_pass(operation.map, target, projection, pixel_scale)
-          backdrop = render_transient(draws, target)
-          red = displacement_uv(operation.red, operation.drawing_units?, projection, target, pixel_scale)
-          green = displacement_uv(operation.green, operation.drawing_units?, projection, target, pixel_scale)
-          pass = DisplacementPass.new(backdrop, red, green)
-          combined = render_transient([effect_draw(map, pass)], target)
-          transient_targets.release_since(mark, keep: combined)
-          draws.clear
-          draws << surface_draw(combined)
+          append_displacement(operation, target, projection, draws, pixel_scale, mark)
         when EffectsOp
-          effect_mark = transient_targets.checkpoint
-          effects = operation.chain.effects
-          work_target = if target.format.hdr? || (effects.any? { |e| e.is_a?(Bloom) || e.is_a?(ToneMap) || e.is_a?(DepthOfField) || e.is_a?(DepthOfField3D) } && drawing_uses_hdr?(operation.content))
-                          RenderTarget.new(target.width, target.height, format: ColorFormat::RGBA16F)
-                        else
-                          target
-                        end
-          content = render_drawing_pass(operation.content, work_target, projection, pixel_scale)
-          # Wide blurs run on a smaller copy (see `blur_reduction`); what
-          # follows in the chain stays at that size, and the result is
-          # stretched back over the target when it's laid down.
-          reduction = 1
-          effects.each do |effect|
-            case effect
-            when GaussianBlur
-              sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
-              wanted = blur_reduction({sigma_x, sigma_y}.min, work_target)
-              while reduction < wanted
-                reduction *= 2
-                content = render_transient([surface_draw(content)], reduced(work_target, reduction))
-              end
-              small = reduced(work_target, reduction)
-              if sigma_x > 0
-                content = render_transient([effect_draw(content, BlurPass.new(sigma_x / reduction, true))], small)
-              end
-              if sigma_y > 0
-                content = render_transient([effect_draw(content, BlurPass.new(sigma_y / reduction, false))], small)
-              end
-            when ColorMatrix
-              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
-            when Bloom
-              content = apply_bloom(content, reduced(work_target, reduction), effect)
-            when DepthOfField
-              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
-            when DepthOfField3D
-              depth_tex = render_transient_3d(effect.frame.depth_frame)
-              resolved = DepthOfField.new(depth_tex, focus_distance: effect.focus_distance,
-                focus_range: effect.focus_range, near: effect.near, far: effect.far,
-                near_radius: effect.near_radius, far_radius: effect.far_radius,
-                orthographic: effect.orthographic?)
-              content = render_transient([effect_draw(content, resolved)], reduced(work_target, reduction))
-            when Vignette
-              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
-            when ToneMap
-              sdr_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8)
-              content = render_transient([effect_draw(content, effect)], reduced(sdr_target, reduction))
-              work_target = sdr_target
-            when Antialias
-              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
-            when ColorLUT
-              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
-            else
-              raise ArgumentError.new("Unsupported image effect #{effect.class}")
-            end
-            transient_targets.release_since(effect_mark, keep: content)
-          end
-          draws << surface_draw(content)
-          collapse_segment(draws, target, mark)
+          append_effects(operation, target, projection, draws, pixel_scale, mark)
         when LayerOp
-          next if operation.opacity == 0
-          if operation.opacity == 1 && operation.mask.nil?
-            append_drawing(operation.content, target, projection, draws, pixel_scale, mark)
-          else
-            content = render_drawing_pass(operation.content, target, projection, pixel_scale)
-            mask = operation.mask.try { |source| CoverageMask.new(render_drawing_pass(source, target, projection, pixel_scale), operation.mask_mode, operation.inverted?) }
-            draws << surface_draw(content, operation.opacity, mask)
-            collapse_segment(draws, target, mark)
-          end
+          append_layer(operation, target, projection, draws, pixel_scale, mark)
         else
           raise ArgumentError.new("Unsupported drawing operation #{operation.class}")
         end
+      end
+    end
+
+    @[NoInline]
+    private def append_primitive(operation : PrimitiveOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      matrix = projection * operation.transform
+      origin = matrix.transform(0_f32, 0_f32)
+      xaxis = matrix.transform(1_f32, 0_f32)
+      yaxis = matrix.transform(0_f32, 1_f32)
+      scale = {((xaxis[0] - origin[0])*target.width/2).abs + ((xaxis[1] - origin[1])*target.height/2).abs,
+               ((yaxis[0] - origin[0])*target.width/2).abs + ((yaxis[1] - origin[1])*target.height/2).abs, 0.0001_f32}.max
+      pixels = Garnet::Math::Mat4.identity.scale(target.width.to_f32/(2*pixel_scale), -target.height.to_f32/(2*pixel_scale)).translate(1_f32, -1_f32) * matrix
+      operation.primitive.each_draw(0.25 / scale, pixels) do |draw|
+        draw.transform = projection * operation.transform * draw.transform
+        draws << draw
+      end
+    end
+
+    @[NoInline]
+    private def append_pattern(operation : PatternOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      texture = render_content(operation.content, operation.target, 2, true)
+      pattern = ImagePattern.new(TextureRegion.new(texture), operation.mapping)
+      painted = PatternPrimitive.new(operation.primitive, pattern)
+      append_drawing(Drawing.new([PrimitiveOp.new(painted, operation.transform).as(DrawingOp)]), target, projection, draws, pixel_scale, mark)
+      collapse_segment(draws, target, mark)
+    end
+
+    @[NoInline]
+    private def append_surface(operation : SurfaceOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      texture = render_content(operation.content, operation.target, 2, true)
+      draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
+      collapse_segment(draws, target, mark)
+    end
+
+    @[NoInline]
+    private def append_view3d(operation : View3DOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      frame = operation.frame
+      if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
+        refl_draws = frame.reject { |d| d.material.receives_planar_reflection? || d.material.alpha.translucent? }
+        refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format)
+        refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
+        refl_tex = render_transient_3d(refl_frame)
+        frame = frame.with_reflection_texture(refl_tex)
+      end
+      texture = render_transient_3d(frame)
+      draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
+      collapse_segment(draws, target, mark)
+    end
+
+    @[NoInline]
+    private def append_blend(operation : BlendOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      content = render_drawing_pass(operation.content, target, projection, pixel_scale)
+      if operation.mode.normal?
+        draws << surface_draw(content)
+        collapse_segment(draws, target, mark)
+      else
+        backdrop = render_transient(draws, target)
+        combined = render_transient([effect_draw(content, BlendPass.new(backdrop, operation.mode))], target)
+        transient_targets.release_since(mark, keep: combined)
+        draws.clear
+        draws << surface_draw(combined)
+      end
+    end
+
+    @[NoInline]
+    private def append_displacement(operation : DisplacementOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      map = render_drawing_pass(operation.map, target, projection, pixel_scale)
+      backdrop = render_transient(draws, target)
+      red = displacement_uv(operation.red, operation.drawing_units?, projection, target, pixel_scale)
+      green = displacement_uv(operation.green, operation.drawing_units?, projection, target, pixel_scale)
+      pass = DisplacementPass.new(backdrop, red, green)
+      combined = render_transient([effect_draw(map, pass)], target)
+      transient_targets.release_since(mark, keep: combined)
+      draws.clear
+      draws << surface_draw(combined)
+    end
+
+    @[NoInline]
+    private def append_effects(operation : EffectsOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      effect_mark = transient_targets.checkpoint
+      effects = operation.chain.effects
+      work_target = if target.format.hdr? || (effects.any? { |e| e.is_a?(Bloom) || e.is_a?(ToneMap) || e.is_a?(DepthOfField) || e.is_a?(DepthOfField3D) } && drawing_uses_hdr?(operation.content))
+                      RenderTarget.new(target.width, target.height, format: ColorFormat::RGBA16F)
+                    else
+                      target
+                    end
+      content = render_drawing_pass(operation.content, work_target, projection, pixel_scale)
+      # Wide blurs run on a smaller copy (see `blur_reduction`); what
+      # follows in the chain stays at that size, and the result is
+      # stretched back over the target when it's laid down.
+      reduction = 1
+      effects.each do |effect|
+        case effect
+        when GaussianBlur
+          sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
+          wanted = blur_reduction({sigma_x, sigma_y}.min, work_target)
+          while reduction < wanted
+            reduction *= 2
+            content = render_transient([surface_draw(content)], reduced(work_target, reduction))
+          end
+          small = reduced(work_target, reduction)
+          if sigma_x > 0
+            content = render_transient([effect_draw(content, BlurPass.new(sigma_x / reduction, true))], small)
+          end
+          if sigma_y > 0
+            content = render_transient([effect_draw(content, BlurPass.new(sigma_y / reduction, false))], small)
+          end
+        when ColorMatrix
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+        when Bloom
+          content = apply_bloom(content, reduced(work_target, reduction), effect)
+        when DepthOfField
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+        when DepthOfField3D
+          depth_tex = render_transient_3d(effect.frame.depth_frame)
+          resolved = DepthOfField.new(depth_tex, focus_distance: effect.focus_distance,
+            focus_range: effect.focus_range, near: effect.near, far: effect.far,
+            near_radius: effect.near_radius, far_radius: effect.far_radius,
+            orthographic: effect.orthographic?)
+          content = render_transient([effect_draw(content, resolved)], reduced(work_target, reduction))
+        when Vignette
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+        when ToneMap
+          sdr_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8)
+          content = render_transient([effect_draw(content, effect)], reduced(sdr_target, reduction))
+          work_target = sdr_target
+        when Antialias
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+        when ColorLUT
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+        else
+          raise ArgumentError.new("Unsupported image effect #{effect.class}")
+        end
+        transient_targets.release_since(effect_mark, keep: content)
+      end
+      draws << surface_draw(content)
+      collapse_segment(draws, target, mark)
+    end
+
+    @[NoInline]
+    private def append_layer(operation : LayerOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      return if operation.opacity == 0
+      if operation.opacity == 1 && operation.mask.nil?
+        append_drawing(operation.content, target, projection, draws, pixel_scale, mark)
+      else
+        content = render_drawing_pass(operation.content, target, projection, pixel_scale)
+        mask = operation.mask.try { |source| CoverageMask.new(render_drawing_pass(source, target, projection, pixel_scale), operation.mask_mode, operation.inverted?) }
+        draws << surface_draw(content, operation.opacity, mask)
+        collapse_segment(draws, target, mark)
       end
     end
 
