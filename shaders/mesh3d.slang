@@ -1,0 +1,165 @@
+// Garnet's built-in 3D mesh program: the shared vertex stage (skinning,
+// vertex colors, outline shells) and the lit fragment stage (physical and
+// Lambert lighting, shadows, probes, environment reflection, fog, soft depth
+// and shadow-depth encoding).
+//
+// Compile with column-major matrix layout. Every backend's artifact is
+// generated from this file; see `shaders/README.md`.
+import garnet.lighting;
+
+[shader("vertex")]
+// SV_VulkanInstanceID is gl_InstanceIndex: the renderer draws with base
+// instance 0, and plain SV_InstanceID would need the shaderDrawParameters feature.
+Varyings mesh3dVertex(VertexInput input, uint instance : SV_VulkanInstanceID) {
+    return meshVertex(input, instance);
+}
+
+float cascadeShadowVisibility(float3 worldPosition) {
+    float4x4 cv0 = fromColumns(draw.cascadeShadow[0], draw.cascadeShadow[1], draw.cascadeShadow[2], draw.cascadeShadow[3]);
+    float4x4 cv1 = fromColumns(draw.cascadeShadow[4], draw.cascadeShadow[5], draw.cascadeShadow[6], draw.cascadeShadow[7]);
+    float4x4 cv2 = fromColumns(draw.cascadeShadow[8], draw.cascadeShadow[9], draw.cascadeShadow[10], draw.cascadeShadow[11]);
+    return cascadeVisibility(shadowImage, worldPosition, cv0, cv1, cv2,
+        draw.cascadeShadow[12], draw.cascadeShadow[13], draw.cascadeShadow[14],
+        textureExtent(shadowImage), draw.options.z);
+}
+
+[shader("fragment")]
+float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
+    float3 worldPosition = input.worldPosition;
+    float3 worldNormal = input.worldNormal;
+    float2 texcoord = input.texcoord;
+    float4 fragCoord = input.position;
+    if (dot(draw.clipPlane.xyz, worldPosition) + draw.clipPlane.w < 0.0) discard;
+    float4 texel = base.Sample(garnetBaseUV(texcoord));
+    float alpha = draw.tint.a * texel.a * input.vertexColor.a;
+    if (draw.material.x == 1.0 && alpha < draw.material.y) discard;
+    if (draw.shadow.z == 2.0) return float4(draw.tint.rgb, 1.0);
+    if (draw.shadow.z == 1.0) {
+        float3 encoded = frac(clamp(fragCoord.z, 0.0, 0.99999994) * float3(1.0, 255.0, 65025.0));
+        encoded.xy -= encoded.yz / 255.0;
+        return float4(encoded, 1.0);
+    }
+    if (draw.material.x != 2.0) alpha = 1.0;
+    if (draw.material.x == 2.0 && draw.sceneDepthParams.z > 0.0) {
+        int2 limit = int2(textureExtent(sceneDepthImage)) - 1;
+        float sceneD = sceneDepthImage.Load(int3(clamp(int2(floor(fragCoord.xy)), int2(0), limit), 0)).r;
+        if (sceneD < 1.0) {
+            float2 ndc = fragCoord.xy * draw.sceneDepthParams.xy * 2.0 - 1.0;
+            ndc.y *= draw.sceneDepthParams.w;
+            float4 sceneWorld = mul(draw.inverseViewProjection, float4(ndc, sceneD, 1.0));
+            float delta = length(sceneWorld.xyz / sceneWorld.w - worldPosition);
+            alpha *= smoothstep(0.0, draw.sceneDepthParams.z, delta);
+        }
+    }
+    if (draw.attributes.z > 0.0) texel.rgb = texel.a > 0.0 ? texel.rgb / texel.a : float3(0.0);
+    float3 normal = dot(worldNormal, worldNormal) > 0.0
+        ? (front ? 1.0 : -1.0) * normalize(worldNormal)
+        : flatNormal(worldPosition);
+    float3 mappedEmission = draw.emission.rgb;
+    float metallic = draw.physical.y;
+    float roughness = draw.physical.z;
+    float ambientOcclusion = 1.0;
+    if (draw.mapFlags.x != 0.0) {
+        float3 factors = metallicRoughnessMap.Sample(orientedUV(texcoord, draw.mapFlags.x)).rgb;
+        roughness *= factors.g;
+        metallic *= factors.b;
+    }
+    if (draw.mapFlags.y != 0.0) {
+        float3 encoded = normalMap.Sample(orientedUV(texcoord, draw.mapFlags.y)).rgb;
+        normal = mappedNormal(normal, ddx(worldPosition), ddyUp(worldPosition),
+                              ddx(texcoord), ddyUp(texcoord), encoded, draw.physical.w);
+    }
+    if (draw.mapFlags.z != 0.0)
+        ambientOcclusion = lerp(1.0, occlusionMap.Sample(orientedUV(texcoord, draw.mapFlags.z)).r, draw.emission.w);
+    if (draw.mapFlags.w != 0.0)
+        mappedEmission *= emissiveMap.Sample(orientedUV(texcoord, draw.mapFlags.w)).rgb;
+    float3 albedo = texel.rgb * draw.tint.rgb * input.vertexColor.rgb;
+    float3 toEye = draw.environment[2].xyz - worldPosition;
+    float3 eye = toEye * rsqrt(max(dot(toEye, toEye), 0.000001));
+    float3 light = draw.environment[0].rgb;
+    float3 probe = diffuseProbe(normal, draw.diffuseProbe[0].rgb, draw.diffuseProbe[1].rgb,
+        draw.diffuseProbe[2].rgb, draw.diffuseProbe[3].rgb, draw.diffuseProbe[4].rgb, draw.diffuseProbe[5].rgb);
+    float3 reflected = (light + probe) * albedo * (1.0 - metallic) * ambientOcclusion;
+    if (draw.physical.x > 0.0 && draw.environment[21].z > 0.0)
+        reflected += ambientOcclusion * specularEnvironment(specularImage, normal, eye, albedo,
+            metallic, roughness, draw.environment[21].z, draw.environment[21].w);
+    float visibility = 1.0;
+    bool directionalShadow = draw.shadow.w == 1.0 || draw.shadow.w == 3.0 || draw.shadow.w == 4.0 || draw.shadow.w == 5.0;
+    if (draw.shadow.w == 2.0) {
+        float3 q = cubeShadowCoordinates(worldPosition - column(draw.shadowView, 3).xyz, draw.shadowView,
+                                         textureExtent(shadowImage));
+        float depth = unpackDepth(shadowImage.Sample(draw.options.z > 0.0 ? float2(q.x, 1.0 - q.y) : q.xy).rgb);
+        visibility = q.z - draw.shadow.x > depth ? 1.0 - draw.shadow.y : 1.0;
+    } else if (draw.shadow.w == 4.0 || draw.shadow.w == 5.0) {
+        visibility = cascadeShadowVisibility(worldPosition);
+    } else if (directionalShadow) {
+        float4 projected = mul(draw.shadowView, float4(worldPosition, 1.0));
+        float3 q = projected.xyz / projected.w;
+        if (projected.w > 0.0 && all(abs(q.xy) <= float2(1.0)) && q.z >= 0.0 && q.z <= 1.0) {
+            float2 shadowUV = shadowAtlasUV(q.xy);
+            float2 texelSize = 1.0 / textureExtent(shadowImage);
+            int radius = draw.shadow.w == 3.0 ? 1 : 0;
+            float blocked = 0.0;
+            for (int y = -radius; y <= radius; y++) {
+                for (int x = -radius; x <= radius; x++) {
+                    float depth = unpackDepth(shadowImage.Sample(shadowUV + float2(x, y) * texelSize).rgb);
+                    blocked += q.z - draw.shadow.x > depth ? 1.0 : 0.0;
+                }
+            }
+            visibility = 1.0 - draw.shadow.y * blocked / (radius == 1 ? 9.0 : 1.0);
+        }
+    }
+    for (int i = 0; i < int(draw.environment[0].w); i++) {
+        float4 source = draw.environment[4 + 2 * i];
+        float3 toLight = source.w > 0.0 ? source.xyz - worldPosition : source.xyz;
+        float distance = max(length(toLight), 1e-6);
+        float gain = source.w > 0.0 ? max(1.0 - distance / source.w, 0.0) : 1.0;
+        float4 beam = draw.spotCones[i];
+        gain *= spotGain(beam.xyz, draw.environment[5 + 2 * i].w, beam.w, toLight / distance);
+        bool caster = (directionalShadow && source.w == 0.0) ||
+            (draw.shadow.w == 2.0 && source.w > 0.0 && length(source.xyz - column(draw.shadowView, 3).xyz) < 1e-4);
+        float occlusion = caster ? visibility : 1.0;
+        if (caster) visibility = 1.0;
+        int slot = i * 6;
+        float4 settings = draw.boundShadow[slot + 5];
+        if (settings.z == 4.0 || settings.z == 5.0) {
+            occlusion *= cascadeShadowVisibility(worldPosition);
+        } else if (settings.z > 0.0) {
+            float4x4 view = fromColumns(draw.boundShadow[slot], draw.boundShadow[slot + 1],
+                                        draw.boundShadow[slot + 2], draw.boundShadow[slot + 3]);
+            occlusion *= boundVisibility(shadowImage, worldPosition, view, draw.boundShadow[slot + 4], settings,
+                textureExtent(shadowImage), draw.options.z);
+        }
+        float3 radiance = draw.environment[5 + 2 * i].rgb * gain * gain * occlusion;
+        float3 direction = toLight / distance;
+        if (draw.physical.x > 0.0)
+            reflected += radiance * physicalLight(albedo, normal, eye, direction, metallic, roughness);
+        else
+            light += radiance * max(dot(normal, direction), 0.0);
+    }
+    float3 rgb = draw.material.z > 0.0 ? albedo : (draw.physical.x > 0.0 ? reflected + mappedEmission : albedo * light);
+    float height = worldPosition.y - draw.environment[3].x;
+    float fog = draw.environment[1].w * length(worldPosition - draw.environment[2].xyz) *
+        exp(clamp(-height * draw.environment[2].w, -20.0, 20.0));
+    // The fog lit by the first directional light, scattered toward the eye
+    // (Henyey-Greenstein phase, scaled so even scattering is 1).
+    float3 fogOffset = worldPosition - draw.environment[2].xyz;
+    float3 fogView = fogOffset / max(length(fogOffset), 1e-6);
+    float3 fogColor = draw.environment[1].rgb;
+    if (draw.environment[3].y > 0.0) {
+        for (int i = 0; i < int(draw.environment[0].w); i++) {
+            if (draw.environment[4 + 2 * i].w != 0.0) continue;
+            float g = draw.environment[3].z;
+            float3 sun = length(draw.environment[22].xyz) > 0.0 ? draw.environment[22].xyz : draw.environment[4 + 2 * i].xyz;
+            float c = dot(fogView, normalize(sun));
+            fogColor += draw.environment[5 + 2 * i].rgb * draw.environment[3].y * (1.0 - g * g) /
+                pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
+            break;
+        }
+    }
+    rgb = lerp(rgb, fogColor, 1.0 - exp(-fog * fog));
+    float localFog = draw.environment[20].w * length(worldPosition - draw.environment[2].xyz) *
+        exp(clamp(-(worldPosition.y - draw.environment[21].x) * draw.environment[21].y, -20.0, 20.0));
+    rgb = lerp(rgb, draw.environment[20].rgb, 1.0 - exp(-localFog * localFog));
+    return float4(rgb * alpha, alpha);
+}
