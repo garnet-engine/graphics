@@ -26,6 +26,20 @@ module Garnet::Graphics
   abstract class ImageDecoder
     abstract def info(io : IO) : ImageInfo
     abstract def decode(io : IO) : Image
+
+    @@default : ImageDecoder?
+
+    # The process-wide decoder for encoded images, set by a format shard
+    # when it is required (`garnet-graphics-stb` installs `STBDecoder`).
+    # Loaders that find images inside other files, such as glTF models, use
+    # it when no decoder is passed. Nil when no format shard is linked.
+    def self.default? : ImageDecoder?
+      @@default
+    end
+
+    def self.default=(decoder : ImageDecoder?) : ImageDecoder?
+      @@default = decoder
+    end
   end
 
   class RGBA8Decoder < ImageDecoder
