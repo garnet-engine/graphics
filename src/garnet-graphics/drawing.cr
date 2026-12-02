@@ -741,7 +741,7 @@ module Garnet::Graphics
       frame = operation.frame
       if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
         refl_draws = frame.reject { |d| d.material.receives_planar_reflection? || d.material.alpha.translucent? }
-        refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format)
+        refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format, msaa: frame.target.msaa)
         refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
         refl_tex = render_transient_3d(refl_frame)
         frame = frame.with_reflection_texture(refl_tex)
