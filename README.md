@@ -337,6 +337,51 @@ material = G::Material3D.new(texture: atlas, sampler: trilinear, program: charac
   `Sampler.trilinear` does the same for sprites and `Material`s drawing a
   mipmapped texture. Image patterns always sample the full-size level.
 
+## Compressed and HDR textures
+
+Textures can come precomputed: GPU block-compressed or half-float levels
+stored in a KTX2 file, or an HDR environment map. `Texture.load` takes them
+like any image; the decoder describes a `TextureLayout` (the stored
+`TextureFormat` and level count), and renderers upload the stored levels
+instead of decoding to RGBA8.
+
+```crystal
+texture = G::Texture.load(Content::FileSource.new("rock.ktx2"), G::KTX2Decoder.new)
+texture.format             # => TextureFormat::BC7
+texture.resource.gpu_bytes # BC7 bytes of every stored level
+sky = G::Texture.load(Content::FileSource.new("harbor.exr"), G::OpenEXRDecoder.new)
+environment = G::Environment3D.new(specular_environment: G::SpecularEnvironment3D.new(sky))
+```
+
+- **Formats.** `TextureFormat` covers `RGBA8`, `RGBA16F` (half floats, for
+  HDR), the desktop BCn formats (`BC1`, `BC3`, `BC4`, `BC5`, `BC7`) and
+  every 2D ASTC LDR block size (`ASTC4x4` to `ASTC12x12`). Whether color is
+  sRGB stays the texture's `ColorSpace`; BC4 and BC5 sample as (r, 0, 0, 1)
+  and (r, g, 0, 1).
+- **KTX2.** `KTX2.read`/`KTX2.write` handle single 2D images with mips,
+  stored plain or with ZLIB supercompression (what the texture importer
+  writes). Zstandard and Basis Universal (BasisLZ/UASTC) payloads raise
+  `IO::Error`; import their source images instead. `DDS.read` reads BCn
+  DDS files (the importer converts `basisu` output with it).
+- **HDR.** `Radiance` (`.hdr`) and `OpenEXR` (`.exr`: single-part
+  scanline files, `NONE`, `RLE`, `ZIPS`, `ZIP` or `PIZ`, half, float or
+  uint channels, RGB(A) or luminance) read to linear `RGBA16F` texels.
+  `RadianceDecoder` and `OpenEXRDecoder` load them as textures, usable as a
+  `SpecularEnvironment3D` map or a skybox; values above 1 reach HDR render
+  targets intact. With `mipmaps: true` the chain is box-filtered on the CPU
+  in linear values.
+- **Sniffing.** `Graphics.texture_decoder?(first_bytes)` picks the decoder
+  for KTX2, EXR and Radiance data, so image decoders such as `STBDecoder`
+  read those files under any name.
+- **Device support.** Each renderer's `supports?(format)` reports what its
+  device samples natively. A format it lacks is decoded to RGBA8 on the CPU
+  (`TextureData#decoded`, with `BCn` and `ASTC` decoders that match the
+  Basis Universal reference decoder) rather than failing: BC7 on macOS
+  OpenGL, ASTC on desktop Vulkan and Intel Macs.
+- **Mips and memory.** Compressed textures keep the mip chain they were
+  imported with (renderers cannot generate compressed levels);
+  `TextureResource#gpu_bytes` counts their compressed size.
+
 ## Depth-tested scenes
 
 `Mesh3D` carries indexed XYZ triangles, optional UVs and optional normals.

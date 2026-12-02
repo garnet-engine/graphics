@@ -27,6 +27,20 @@ module Garnet::Graphics
     abstract def info(io : IO) : ImageInfo
     abstract def decode(io : IO) : Image
 
+    # The image's metadata and, for a decoder that hands renderers
+    # ready-made levels (see `#texture_data`), their `TextureLayout`.
+    # `Texture.load` calls this; the default is `#info` and no layout.
+    def describe(io : IO) : Tuple(ImageInfo, TextureLayout?)
+      {info(io), nil}
+    end
+
+    # The texels as stored, for decoders of precomputed textures (KTX2,
+    # HDR): renderers upload these levels instead of `#decode`'s RGBA8
+    # image when `#describe` gave a layout. Nil by default.
+    def texture_data(io : IO) : TextureData?
+      nil
+    end
+
     @@default : ImageDecoder?
 
     # The process-wide decoder for encoded images, set by a format shard
@@ -85,26 +99,62 @@ module Garnet::Graphics
     # Whether renderers allocate and generate a full mip chain for this
     # texture. See `Texture.new`.
     getter? mipmaps : Bool
+    # The stored format and levels of a precomputed texture (a KTX2 or HDR
+    # file), whose decoder's `ImageDecoder#texture_data` renderers upload;
+    # nil for images decoded to RGBA8.
+    getter layout : TextureLayout?
 
-    def initialize(@info : ImageInfo, @source : Content::Source, @decoder : ImageDecoder, *, @mipmaps = false)
-      raise ArgumentError.new("Byte sources decode RGBA8 images") unless info.format.rgba8?
+    def initialize(@info : ImageInfo, @source : Content::Source, @decoder : ImageDecoder, *, @mipmaps = false,
+                   @layout : TextureLayout? = nil)
+      raise ArgumentError.new("Byte sources decode RGBA8 images") unless info.format.rgba8? || layout.try(&.format.hdr?)
     end
 
     def initialize(@info : ImageInfo, @source : NativeTextureSource, *, @mipmaps = false)
       @decoder = nil
     end
 
-    # The number of mip levels renderers allocate: the full chain with
-    # `mipmaps?`, otherwise 1.
+    # The number of mip levels renderers allocate: a precomputed texture's
+    # stored levels (or the full chain when it stores one uncompressed
+    # level and `mipmaps?` asks for more), the full chain with `mipmaps?`,
+    # otherwise 1.
     def mip_levels : Int32
-      mipmaps? ? Graphics.mip_levels(info.width, info.height) : 1
+      full = Graphics.mip_levels(info.width, info.height)
+      if stored = layout
+        return stored.levels if stored.levels > 1 || stored.format.compressed?
+      end
+      mipmaps? ? full : 1
     end
 
-    # Bytes of GPU memory the texture's levels occupy, about 4/3 of the
-    # full-size level with mipmaps. Residency budgets count this.
-    def gpu_bytes : Int64
-      Graphics.mip_chain_bytes(info.width, info.height, mip_levels)
+    # The format renderers receive texels in: the stored format of a
+    # precomputed texture, otherwise RGBA8.
+    def format : TextureFormat
+      layout.try(&.format) || TextureFormat::RGBA8
     end
+
+    # Bytes of GPU memory the texture's levels occupy in their stored
+    # format (a quarter of RGBA8 for BC1, an eighth for ASTC 8×8), about 4/3
+    # of the full-size level with mipmaps. Residency budgets count this.
+    def gpu_bytes : Int64
+      format.chain_bytes(info.width, info.height, mip_levels)
+    end
+  end
+
+  # The levels a renderer uploads for *resource*, a texture with a
+  # `TextureResource#layout`: its decoder's `ImageDecoder#texture_data`,
+  # completed to `TextureResource#mip_levels` for uncompressed formats and,
+  # when `supported` rejects the stored format, decoded to RGBA8 on the CPU
+  # (`TextureData#decoded`). Raises `Content::ChangedSource` when the data
+  # no longer matches the resource's metadata.
+  def self.upload_data(resource : TextureResource, & : TextureFormat -> Bool) : TextureData
+    source = resource.source.as?(Content::Source) || raise ArgumentError.new("Precomputed textures read a content source")
+    decoder = resource.decoder || raise ArgumentError.new("Byte content requires an image decoder")
+    layout = resource.layout || raise ArgumentError.new("Texture has no precomputed layout")
+    data = source.open { |io| decoder.texture_data(io) } || raise ArgumentError.new("Decoder returned no texture data")
+    unless data.width == resource.info.width && data.height == resource.info.height && data.layout == layout
+      raise Content::ChangedSource.new("Texture data changed since it was loaded")
+    end
+    data = data.with_mip_chain(resource.mip_levels)
+    yield(data.format) ? data : data.decoded
   end
 
   struct Texture
@@ -134,9 +184,21 @@ module Garnet::Graphics
     # This call opens a reader for metadata. Subsequent decoding opens a new
     # reader, so *source* must reproduce the same image revision. *mipmaps*
     # works as in `.new`.
+    #
+    # Decoders of precomputed textures (`KTX2Decoder`, `RadianceDecoder`,
+    # `OpenEXRDecoder`, and `STBDecoder` for those files) describe a
+    # `TextureLayout`: renderers then upload the stored levels, block
+    # compressed or half float, and *mipmaps* only adds a chain to a
+    # texture that stores a single uncompressed level.
     def self.load(source : Content::Source, decoder : ImageDecoder, *, mipmaps : Bool = false) : Texture
-      info = source.open { |io| decoder.info(io) }
-      new(TextureResource.new(info, source, decoder, mipmaps: mipmaps))
+      info, layout = source.open { |io| decoder.describe(io) }
+      new(TextureResource.new(info, source, decoder, mipmaps: mipmaps, layout: layout))
+    end
+
+    # The stored format: RGBA8 unless the texture was loaded from a
+    # precomputed (KTX2 or HDR) file.
+    def format : TextureFormat
+      resource.format
     end
 
     def width : Int32
