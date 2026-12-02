@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "program": "ssao3d",
+  "source": "ssao3d.slang",
+  "slang": "2026.21",
+  "entries": [
+    {
+      "name": "ssaoVertex",
+      "stage": "vertex"
+    },
+    {
+      "name": "ssaoFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "ssaoBlurFragment",
+      "stage": "fragment"
+    }
+  ],
+  "resources": [
+    {
+      "name": "depthImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 0
+    },
+    {
+      "name": "ssao",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 1,
+      "block": "SsaoUniforms"
+    },
+    {
+      "name": "aoImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 2
+    }
+  ],
+  "gl_blocks": {
+    "ssao": "garnet_block1"
+  },
+  "blocks": [
+    {
+      "name": "SsaoUniforms",
+      "size": 112,
+      "fields": [
+        {
+          "name": "inverseViewProjection",
+          "type": "float4x4",
+          "offset": 0,
+          "size": 64
+        },
+        {
+          "name": "eye",
+          "type": "float4",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "settings",
+          "type": "float4",
+          "offset": 80,
+          "size": 16
+        },
+        {
+          "name": "pixel",
+          "type": "float4",
+          "offset": 96,
+          "size": 16
+        }
+      ]
+    }
+  ]
+}
