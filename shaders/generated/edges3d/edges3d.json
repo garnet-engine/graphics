@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "program": "edges3d",
+  "source": "edges3d.slang",
+  "slang": "2026.21",
+  "entries": [
+    {
+      "name": "edgesVertex",
+      "stage": "vertex"
+    },
+    {
+      "name": "edgesFragment",
+      "stage": "fragment"
+    }
+  ],
+  "resources": [
+    {
+      "name": "depthImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 0
+    },
+    {
+      "name": "edges",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 1,
+      "block": "EdgeUniforms"
+    }
+  ],
+  "gl_blocks": {
+    "edges": "garnet_block1"
+  },
+  "blocks": [
+    {
+      "name": "EdgeUniforms",
+      "size": 128,
+      "fields": [
+        {
+          "name": "inverseViewProjection",
+          "type": "float4x4",
+          "offset": 0,
+          "size": 64
+        },
+        {
+          "name": "eye",
+          "type": "float4",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "settings",
+          "type": "float4",
+          "offset": 80,
+          "size": 16
+        },
+        {
+          "name": "color",
+          "type": "float4",
+          "offset": 96,
+          "size": 16
+        },
+        {
+          "name": "pixel",
+          "type": "float4",
+          "offset": 112,
+          "size": 16
+        }
+      ]
+    }
+  ]
+}

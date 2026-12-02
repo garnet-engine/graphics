@@ -9,6 +9,8 @@
     "stylized_water.slang",
     "foliage_wind.slang",
     "fire_particle.slang",
-    "light_shaft.slang"
+    "light_shaft.slang",
+    "edges3d.slang",
+    "ssao3d.slang"
   ]
 }

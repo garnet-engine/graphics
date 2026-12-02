@@ -447,10 +447,21 @@ module Garnet::Graphics
     def premultiplied : StaticArray(Float32, 4)
       StaticArray[color.red * color.alpha, color.green * color.alpha, color.blue * color.alpha, color.alpha]
     end
-  end
 
-  # GLSL source of the shared edge-line functions (see `Edges3D`).
-  EDGES_GLSL = {{ read_file("#{__DIR__}/../../shaders/edges3d.glsl") }}
+    # The edge pass's uniform block (`Shaders::Edges3D::EdgeUniforms`) for a
+    # *width* × *height* target. *flip_y* maps framebuffer rows to NDC: 1 when
+    # rows grow upwards (OpenGL), -1 when they grow downwards (Metal, Vulkan).
+    def uniforms(inverse_view_projection : Garnet::Math::Mat4, eye : Garnet::Math::Vec3, scale : Float32,
+                 width : Int32, height : Int32, flip_y : Float32) : Shaders::Edges3D::EdgeUniforms
+      block = Shaders::Edges3D::EdgeUniforms.new
+      block.inverse_view_projection = inverse_view_projection
+      block.eye = StaticArray[eye.x, eye.y, eye.z, depth_step]
+      block.settings = settings(scale)
+      block.color = premultiplied
+      block.pixel = StaticArray[1_f32 / width, 1_f32 / height, flip_y, 0_f32]
+      block
+    end
+  end
 
   # Screen-space horizon ambient occlusion (GTAO) drawn from a color frame's
   # opaque depth with a depth-aware bilateral blur, grounding geometry corners,
@@ -481,10 +492,19 @@ module Garnet::Graphics
     def settings : StaticArray(Float32, 4)
       StaticArray[radius, intensity, bias, distance]
     end
-  end
 
-  # GLSL source of the shared SSAO functions (see `SSAO3D`).
-  SSAO_GLSL = {{ read_file("#{__DIR__}/../../shaders/ssao3d.glsl") }}
+    # The SSAO passes' uniform block (`Shaders::Ssao3D::SsaoUniforms`) for a
+    # *width* × *height* target; *flip_y* is as for `Edges3D#uniforms`.
+    def uniforms(inverse_view_projection : Garnet::Math::Mat4, eye : Garnet::Math::Vec3,
+                 width : Int32, height : Int32, flip_y : Float32) : Shaders::Ssao3D::SsaoUniforms
+      block = Shaders::Ssao3D::SsaoUniforms.new
+      block.inverse_view_projection = inverse_view_projection
+      block.eye = StaticArray[eye.x, eye.y, eye.z, samples.to_f32]
+      block.settings = settings
+      block.pixel = StaticArray[1_f32 / width, 1_f32 / height, flip_y, 0_f32]
+      block
+    end
+  end
 
   # World-space clipping half-space `dot(normal, worldPosition) + offset >= 0`.
   # Fragments with `dot(normal, worldPosition) + offset < 0` are discarded,
