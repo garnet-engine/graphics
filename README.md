@@ -507,7 +507,9 @@ material = Graphics::Material3D.new(program: GLOW, parameters: Graphics::ShaderP
 
 ### Built-in shader programs
 
-The built-in 3D mesh program ([shaders/mesh3d.slang](shaders/mesh3d.slang))
+The 2D draw pipeline ([shaders/draw2d.slang](shaders/draw2d.slang): meshes,
+vertex tints, coverage masks, gradient and pattern paints, blend modes and the
+image effects, plus the Metal present pass), the built-in 3D mesh program ([shaders/mesh3d.slang](shaders/mesh3d.slang))
 and the `Materials3D` programs (`stylized_lit.slang`, `lit_sprite.slang`,
 `terrain_splat.slang`, `stylized_water.slang`, `foliage_wind.slang`,
 `fire_particle.slang`, `light_shaft.slang`) and the screen-space edge-line
@@ -518,6 +520,8 @@ compiles them for Vulkan (SPIR-V), Metal (macOS and iOS) and OpenGL/GLES
 regenerates the modules in [src/garnet-graphics/shaders](src/garnet-graphics/shaders).
 `Graphics::Shaders::Mesh3D::Draw3D` is the typed std140 packer for the
 per-draw block, which `Mesh3DUniforms` fills for every renderer;
+`Draw2DUniforms` fills the 2D pipeline's `Draw2D` block (transform, region,
+tint, image and mask flags, clip conventions and paint parameters);
 `Edges3D#uniforms` and `SSAO3D#uniforms` pack the screen passes' blocks. The outputs
 are committed, so building Garnet needs no shader compiler. Run the command
 after editing a `.slang` file, and `garnet shaders build graphics/shaders --check`

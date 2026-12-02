@@ -11,6 +11,7 @@
     "fire_particle.slang",
     "light_shaft.slang",
     "edges3d.slang",
-    "ssao3d.slang"
+    "ssao3d.slang",
+    "draw2d.slang"
   ]
 }

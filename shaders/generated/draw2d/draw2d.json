@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "program": "draw2d",
+  "source": "draw2d.slang",
+  "slang": "2026.21",
+  "entries": [
+    {
+      "name": "draw2dVertex",
+      "stage": "vertex"
+    },
+    {
+      "name": "draw2dFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "presentVertex",
+      "stage": "vertex"
+    },
+    {
+      "name": "presentFragment",
+      "stage": "fragment"
+    }
+  ],
+  "resources": [
+    {
+      "name": "image",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 0
+    },
+    {
+      "name": "maskImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 1
+    },
+    {
+      "name": "draw",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 2,
+      "block": "Draw2D"
+    },
+    {
+      "name": "vertexTint",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 3
+    }
+  ],
+  "gl_blocks": {
+    "draw": "garnet_block2"
+  },
+  "blocks": [
+    {
+      "name": "Draw2D",
+      "size": 704,
+      "fields": [
+        {
+          "name": "transform",
+          "type": "float4x4",
+          "offset": 0,
+          "size": 64
+        },
+        {
+          "name": "region",
+          "type": "float4",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "tint",
+          "type": "float4",
+          "offset": 80,
+          "size": 16
+        },
+        {
+          "name": "flags",
+          "type": "float4",
+          "offset": 96,
+          "size": 16
+        },
+        {
+          "name": "sources",
+          "type": "float4",
+          "offset": 112,
+          "size": 16
+        },
+        {
+          "name": "target",
+          "type": "float4",
+          "offset": 128,
+          "size": 16
+        },
+        {
+          "name": "g",
+          "type": "float4",
+          "offset": 144,
+          "size": 560,
+          "count": 35,
+          "stride": 16
+        }
+      ]
+    }
+  ]
+}
