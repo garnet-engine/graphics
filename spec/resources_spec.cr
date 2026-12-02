@@ -109,4 +109,37 @@ describe Garnet::Graphics::RenderTarget do
     expect_raises(ArgumentError) { G::RenderTarget.new(-1, 1) }
     expect_raises(ArgumentError) { G::RenderTarget.new(Int32::MAX, Int32::MAX) }
   end
+
+  it "defaults to single-sampled 3D rendering and accepts 2, 4 or 8 MSAA samples" do
+    G::RenderTarget.new(8, 4).msaa.should eq(1)
+    G::RenderTarget.new(8, 4).multisampled?.should be_false
+    target = G::RenderTarget.new(8, 4, format: G::ColorFormat::RGBA16F, msaa: 4)
+    target.msaa.should eq(4)
+    target.multisampled?.should be_true
+    target.with_msaa(1).should eq(G::RenderTarget.new(8, 4, format: G::ColorFormat::RGBA16F))
+    {0, 3, 16, -4}.each do |count|
+      expect_raises(ArgumentError) { G::RenderTarget.new(8, 4, msaa: count) }
+    end
+  end
+
+  it "lowers a requested MSAA count to the largest one a device supports" do
+    G::RenderTarget.supported_msaa(8) { |count| count <= 4 }.should eq(4)
+    G::RenderTarget.supported_msaa(4) { true }.should eq(4)
+    G::RenderTarget.supported_msaa(4) { |count| count == 2 }.should eq(2)
+    G::RenderTarget.supported_msaa(8) { false }.should eq(1)
+    G::RenderTarget.supported_msaa(1) { true }.should eq(1)
+  end
+end
+
+describe "Garnet::Graphics::Frame3D#msaa" do
+  it "follows the target, except for depth frames, which never multisample" do
+    target = G::RenderTarget.new(8, 8, msaa: 4)
+    camera = Garnet::Math::Mat4.identity
+    color = G::Frame3D.new([] of G::Draw3D, camera, target)
+    color.msaa.should eq(4)
+    G::Frame3D.new([] of G::Draw3D, camera, target, output: G::Output3D::Mask).msaa.should eq(4)
+    G::Frame3D.new([] of G::Draw3D, camera, target, output: G::Output3D::Depth).msaa.should eq(1)
+    color.depth_frame.msaa.should eq(1)
+    color.reflection(G::ClipPlane3D.above_y(0)).target.msaa.should eq(4)
+  end
 end

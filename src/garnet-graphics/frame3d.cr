@@ -703,6 +703,15 @@ module Garnet::Graphics
       end
     end
 
+    # The multisample count this frame rasterizes with: its target's
+    # `RenderTarget#msaa`, except that depth frames (`Output3D::Depth`) always
+    # render single-sampled, because a resolve would average the depth their
+    # color encodes. Passes that read the frame's depth (`#ssao`, `#edges` and
+    # materials that read scene depth) read a single-sampled resolve of it.
+    def msaa : Int32
+      output.depth? ? 1 : target.msaa
+    end
+
     # The inverse of `#view_projection`, from [0, 1]-depth NDC to world space,
     # for reconstructing positions from depth.
     def inverse_view_projection : Garnet::Math::Mat4

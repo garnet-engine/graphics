@@ -351,6 +351,18 @@ a regular RGBA8 drawing for presentation and readback. The tone mapper uses a
 Reinhard curve in linear space. The HUD is composited at display brightness.
 Keep silhouette passes on RGBA8 frames.
 
+Pass `msaa: 4` (or 2 or 8) to `RenderTarget.new` to multisample a 3D frame:
+`Frame3D.new(draws, camera, RenderTarget.new(1280, 720, msaa: 4))`. The
+renderer rasterizes into multisampled color and depth attachments and resolves
+them into the single-sampled texture it returns, so the result composes like
+any other. SSAO, edge lines and materials that read scene depth (soft
+particles) sample a single-sampled resolve of the depth. Depth frames
+(`Output3D::Depth`, such as shadow maps and `Frame3D#depth_frame`) always
+render single-sampled, because a resolve would average their encoded depth;
+`Frame3D#msaa` reports the count a frame renders with. Renderers lower a count
+their device lacks to the largest supported one. The default, 1, keeps the
+single-sampled path. 2D drawing ignores the setting.
+
 `Light3D.spot(position, direction, range, inner:, outer:)` adds a local cone
 light on GL/GLES, Metal and Vulkan. Use radians for the inner and outer half
 angles and point the direction outward from the light. Spot, point and
