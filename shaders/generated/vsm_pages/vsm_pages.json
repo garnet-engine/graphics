@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "program": "vsm_pages",
+  "source": "vsm_pages.slang",
+  "slang": "2026.21",
+  "entries": [
+    {
+      "name": "vsmMarkPagesMain",
+      "stage": "compute"
+    }
+  ],
+  "resources": [
+    {
+      "name": "params",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 0,
+      "block": "VsmPageParams"
+    },
+    {
+      "name": "depthImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 1
+    },
+    {
+      "name": "pageDemand",
+      "kind": "rw_storage_buffer",
+      "set": 0,
+      "binding": 2
+    }
+  ],
+  "gl_blocks": {
+    "params": "garnet_block0"
+  },
+  "hlsl": {
+    "shader_model": "5_1",
+    "entry_function": "main",
+    "registers": [
+      {
+        "name": "params",
+        "kind": "cbv",
+        "register": "b0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "depthImage",
+        "kind": "srv",
+        "register": "t1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "depthImage",
+        "kind": "sampler",
+        "register": "s1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "pageDemand",
+        "kind": "uav",
+        "register": "u2",
+        "index": 2,
+        "space": 0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "name": "VsmPageParams",
+      "size": 160,
+      "fields": [
+        {
+          "name": "inverseViewProjection",
+          "type": "float4x4",
+          "offset": 0,
+          "size": 64
+        },
+        {
+          "name": "lightViewProjection",
+          "type": "float4x4",
+          "offset": 64,
+          "size": 64
+        },
+        {
+          "name": "cameraPos",
+          "type": "float4",
+          "offset": 128,
+          "size": 16
+        },
+        {
+          "name": "pageMeta",
+          "type": "uint4",
+          "offset": 144,
+          "size": 16
+        }
+      ]
+    }
+  ]
+}

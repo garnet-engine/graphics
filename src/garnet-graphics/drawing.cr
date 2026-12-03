@@ -326,12 +326,7 @@ module Garnet::Graphics
       render_scope do
         mark = transient_targets.checkpoint
         begin
-          image = profile_3d_pass(frame) { render_scene_3d(frame) }
-          if (outline = frame.outline) && (mask = frame.outline_mask)
-            outline_3d(image, render_transient_3d(mask), frame.target, outline)
-          else
-            image
-          end
+          render_3d_pipeline(frame, scratch: false)
         ensure
           transient_targets.release_since(mark)
         end
@@ -342,16 +337,100 @@ module Garnet::Graphics
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       begin
-        image = profile_3d_pass(frame) { render_scene_3d_transient(frame) }
-        output = if (outline = frame.outline) && (mask = frame.outline_mask)
-                   outline_3d(image, render_transient_3d(mask), frame.target, outline, scratch: true)
-                 else
-                   image
-                 end
+        output = render_3d_pipeline(frame, scratch: true)
         output
       ensure
         transient_targets.release_since(mark, keep: output)
       end
+    end
+
+    private class TAAHistorySlot
+      getter targets : Tuple(RenderTarget, RenderTarget)
+      property texture : Texture? = nil
+      property parity : Int32 = 0
+
+      def initialize(width : Int32, height : Int32, format : ColorFormat)
+        @targets = {
+          RenderTarget.new(width, height, format: format),
+          RenderTarget.new(width, height, format: format),
+        }
+      end
+
+      def next_target : RenderTarget
+        target = @targets[@parity]
+        @parity = 1 - @parity
+        target
+      end
+    end
+
+    @__taa_history : Hash(Tuple(Int32, Int32, ColorFormat), TAAHistorySlot)?
+
+    # Clears any retained per-renderer TAA temporal history textures.
+    def reset_taa_history : Nil
+      @__taa_history.try(&.clear)
+    end
+
+    private def render_3d_pipeline(frame : Frame3D, *, scratch : Bool) : Texture
+      upscaler = frame.output.color? ? frame.upscaler : nil
+      needs_upscale = !upscaler.nil? && upscaler.scale < 0.999_f32
+      ssr = frame.output.color? ? frame.ssr : nil
+      taa = frame.output.color? ? frame.taa : nil
+      has_post = needs_upscale || !ssr.nil? || !taa.nil?
+
+      work_frame = scaled_work_frame(frame, upscaler, needs_upscale)
+      image = profile_3d_pass(work_frame) do
+        (scratch || has_post) ? render_scene_3d_transient(work_frame) : render_scene_3d(work_frame)
+      end
+
+      if (outline = work_frame.outline) && (mask = work_frame.outline_mask)
+        image = outline_3d(image, render_transient_3d(mask), work_frame.target, outline, scratch: scratch || has_post)
+      end
+
+      return image unless has_post
+      apply_3d_post_passes(frame, work_frame, image, ssr, taa, needs_upscale ? upscaler : nil, scratch: scratch)
+    end
+
+    private def scaled_work_frame(frame : Frame3D, upscaler : Upscaler3D?, needs_upscale : Bool) : Frame3D
+      return frame unless needs_upscale && upscaler
+      uw, uh = upscaler.render_size(frame.target.width, frame.target.height)
+      frame.with_target(RenderTarget.new(uw, uh, format: frame.target.format, msaa: frame.target.msaa))
+    end
+
+    private def apply_3d_post_passes(frame : Frame3D, work_frame : Frame3D, image : Texture,
+                                     ssr : SSR3D?, taa : TAA3D?, upscaler : Upscaler3D?,
+                                     *, scratch : Bool) : Texture
+      current = image
+      if ssr
+        depth_tex = render_transient_3d(work_frame.depth_frame)
+        pass = SSRPass.new(depth_tex, ssr, work_frame.view_projection, work_frame.inverse_view_projection, work_frame.eye)
+        final_step = !taa && !upscaler && !scratch
+        current = final_step ? render([effect_draw(current, pass)], frame.target) : render_transient([effect_draw(current, pass)], work_frame.target)
+      end
+
+      if taa
+        current = apply_taa_pass(work_frame.target, current, taa)
+      end
+
+      if upscaler
+        pass = UpscalerPass.new(upscaler)
+        current = scratch ? render_transient([effect_draw(current, pass)], frame.target) : render([effect_draw(current, pass)], frame.target)
+      end
+
+      current
+    end
+
+    private def apply_taa_pass(target : RenderTarget, current : Texture, taa : TAA3D) : Texture
+      history_map = (@__taa_history ||= {} of Tuple(Int32, Int32, ColorFormat) => TAAHistorySlot)
+      key = {target.width, target.height, target.format}
+      slot = history_map[key] ||= TAAHistorySlot.new(target.width, target.height, target.format)
+      write_target = slot.next_target
+      resolved = if prev_tex = slot.texture
+                   render([effect_draw(current, TAAPass.new(prev_tex, taa))], write_target)
+                 else
+                   render([surface_draw(current)], write_target)
+                 end
+      slot.texture = resolved
+      resolved
     end
 
     private def supports_transient_3d? : Bool
@@ -900,6 +979,8 @@ module Garnet::Graphics
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when ColorLUT
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+        when SSRPass, TAAPass, UpscalerPass, Lighting2DPass
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         else
           raise ArgumentError.new("Unsupported image effect #{effect.class}")
         end
