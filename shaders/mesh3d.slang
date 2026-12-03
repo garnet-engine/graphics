@@ -23,6 +23,27 @@ float cascadeShadowVisibility(float3 worldPosition) {
         textureExtent(shadowImage), draw.options.z);
 }
 
+// The color of `Frame3D#debug_view` *view* (a `DebugView3D` value other
+// than Lit) for one fragment.
+float4 debugViewColor(int view, float3 albedo, float3 normal, float3 worldPosition, float alpha) {
+    if (view == 1) return float4(0.82, 0.9, 1.0, 1.0);
+    if (view == 2) return float4(albedo * alpha, alpha);
+    if (view == 3) return float4(normal * 0.5 + 0.5, 1.0);
+    if (view == 4) {
+        float near = exp(-length(worldPosition - draw.environment[2].xyz) * 0.04);
+        return float4(near, near, near, 1.0);
+    }
+    if (view == 5) return float4(0.11, 0.045, 0.018, 0.11);
+    float4x4 cv0 = fromColumns(draw.cascadeShadow[0], draw.cascadeShadow[1], draw.cascadeShadow[2], draw.cascadeShadow[3]);
+    float4x4 cv1 = fromColumns(draw.cascadeShadow[4], draw.cascadeShadow[5], draw.cascadeShadow[6], draw.cascadeShadow[7]);
+    float4x4 cv2 = fromColumns(draw.cascadeShadow[8], draw.cascadeShadow[9], draw.cascadeShadow[10], draw.cascadeShadow[11]);
+    int cascade = cascadeIndex(worldPosition, cv0, cv1, cv2, draw.cascadeShadow[13]);
+    float3 band = cascade == 0 ? float3(1.0, 0.25, 0.2) : (cascade == 1 ? float3(0.25, 1.0, 0.3)
+        : (cascade == 2 ? float3(0.3, 0.45, 1.0) : float3(0.5)));
+    float shade = dot(albedo, float3(0.299, 0.587, 0.114)) * 0.5 + 0.5;
+    return float4(band * shade, 1.0);
+}
+
 [shader("fragment")]
 float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float3 worldPosition = input.worldPosition;
@@ -74,6 +95,8 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     if (draw.mapFlags.w != 0.0)
         mappedEmission *= emissiveMap.Sample(orientedUV(texcoord, draw.mapFlags.w)).rgb;
     float3 albedo = texel.rgb * draw.tint.rgb * input.vertexColor.rgb;
+    int debugView = int(draw.options.w + 0.5);
+    if (debugView != 0) return debugViewColor(debugView, albedo, normal, worldPosition, alpha);
     float3 toEye = draw.environment[2].xyz - worldPosition;
     float3 eye = toEye * rsqrt(max(dot(toEye, toEye), 0.000001));
     float3 light = draw.environment[0].rgb;

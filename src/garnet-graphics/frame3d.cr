@@ -8,6 +8,41 @@ module Garnet::Graphics
     Mask
   end
 
+  # What a color `Frame3D` shows: the lit image, or a debug view of the
+  # scene for inspecting geometry, materials, overdraw and shadows. Every
+  # view other than `Lit` draws each batch with the built-in mesh program
+  # (custom `Material3D#program`s are bypassed) and leaves out the frame's
+  # outline, edges, SSAO, planar reflection and material outline shells.
+  #
+  # Renderers set `Shaders::Mesh3D::Draw3D#options` `.w` to the view's value
+  # (`Mesh3DUniforms#frame` does this) and change pipeline state for two
+  # views: `Wireframe` rasterizes triangle edges as lines (solid where the
+  # backend has no line fill mode, such as OpenGL ES), and `Overdraw`
+  # draws every batch with additive blending and without the depth test or
+  # depth writes, so brighter pixels were shaded more times.
+  enum DebugView3D
+    # The normal lit image.
+    Lit
+    # Triangle edges in a flat color.
+    Wireframe
+    # Unlit base color: texture, tint and vertex color.
+    Albedo
+    # World-space shading normals (after normal maps), mapped to [0, 1].
+    Normals
+    # Distance from the eye, white near and fading to black far away.
+    Depth
+    # Additive shading count, with depth testing off.
+    Overdraw
+    # Albedo tinted by the cascaded shadow cascade that covers each pixel:
+    # red, green and blue for cascades 0 to 2, grey outside every cascade.
+    ShadowCascades
+
+    # The draws' `options.w` uniform value.
+    def uniform : Float32
+      value.to_f32
+    end
+  end
+
   class View3DOp < DrawingOp
     getter frame : Frame3D
     getter mesh : Mesh
@@ -583,14 +618,14 @@ module Garnet::Graphics
     getter eye : Garnet::Math::Vec3
     getter shadow : Shadow3D?
     getter output : Output3D
-    getter outline : Outline3D?
+    # The view this frame shows (color frames only). See `DebugView3D`.
+    getter debug_view : DebugView3D = DebugView3D::Lit
     # Multiplies every draw's `Material3D#outline_pixels`, so one set of
     # materials keeps the same look across render resolutions and pixel densities.
     getter outline_scale : Float32 = 1_f32
-    # Screen-space contour and crease lines over the opaque draws (color frames only).
-    getter edges : Edges3D?
-    # Screen-space ambient occlusion over the opaque draws (color frames only).
-    getter ssao : SSAO3D?
+    @outline : Outline3D?
+    @edges : Edges3D?
+    @ssao : SSAO3D?
     # Optional world-space clipping plane (fragments on the negative side are discarded).
     getter clip_plane : ClipPlane3D?
     # Flips front-face winding for mirrored cameras (such as planar reflections).
@@ -604,8 +639,11 @@ module Garnet::Graphics
                    @shadow = nil, @outline = nil, @output = Output3D::Color,
                    shadows : Enumerable(BoundShadow3D) = [] of BoundShadow3D, outline_scale : Number = 1_f32,
                    @edges : Edges3D? = nil, @ssao : SSAO3D? = nil,
-                   @clip_plane : ClipPlane3D? = nil, @flip_cull : Bool = false)
+                   @clip_plane : ClipPlane3D? = nil, @flip_cull : Bool = false,
+                   debug_view : DebugView3D = DebugView3D::Lit)
       @outline_scale = Frame3D.check_outline_scale(outline_scale)
+      raise ArgumentError.new("Debug views need a color frame") if !debug_view.lit? && !output.color?
+      @debug_view = debug_view
       raise ArgumentError.new("Edge lines need a color frame") if edges && !output.color?
       raise ArgumentError.new("SSAO needs a color frame") if ssao && !output.color?
       unless view_projection.all?(&.finite?) && eye.all?(&.finite?) && {clear.red, clear.green, clear.blue, clear.alpha}.all?(&.finite?)
@@ -650,6 +688,29 @@ module Garnet::Graphics
     # Sets `#outline_scale`, for frames built elsewhere (such as by a scene).
     def outline_scale=(scale : Number) : Number
       @outline_scale = Frame3D.check_outline_scale(scale)
+    end
+
+    # The silhouette pass around highlighted draws, or `nil` in a debug view.
+    def outline : Outline3D?
+      @outline if debug_view.lit?
+    end
+
+    # Screen-space contour and crease lines over the opaque draws (color
+    # frames only), or `nil` in a debug view.
+    def edges : Edges3D?
+      @edges if debug_view.lit?
+    end
+
+    # Screen-space ambient occlusion over the opaque draws (color frames
+    # only), or `nil` in a debug view.
+    def ssao : SSAO3D?
+      @ssao if debug_view.lit?
+    end
+
+    # Sets `#debug_view`, for frames built elsewhere (such as by a scene).
+    def debug_view=(view : DebugView3D) : DebugView3D
+      raise ArgumentError.new("Debug views need a color frame") if !view.lit? && !output.color?
+      @debug_view = view
     end
 
     # Sets `#edges`, for frames built elsewhere (such as by a scene).
@@ -726,7 +787,7 @@ module Garnet::Graphics
 
     # The screen-space width of *material*'s outline in this frame, in target pixels.
     def outline_pixels(material : Material3D) : Float32
-      output.depth? ? 0_f32 : material.outline_pixels * outline_scale
+      output.depth? || !debug_view.lit? ? 0_f32 : material.outline_pixels * outline_scale
     end
 
     def shadows : Array(BoundShadow3D)
@@ -752,7 +813,12 @@ module Garnet::Graphics
     record PlanarReflection, plane : ClipPlane3D, width : Int32 = 512, height : Int32 = 288,
       clear : Garnet::Color? = nil
 
-    property planar_reflection : PlanarReflection? = nil
+    setter planar_reflection : PlanarReflection? = nil
+
+    # The planar reflection pass, or `nil` in a debug view.
+    def planar_reflection : PlanarReflection?
+      @planar_reflection if debug_view.lit?
+    end
 
     # Returns a copy of this frame with *texture* bound to every draw whose
     # material has `Material3D#receives_planar_reflection?`.
@@ -767,7 +833,7 @@ module Garnet::Graphics
       end
       self.class.adopt(replaced, view_projection, target, clear, environment: environment, eye: eye,
         shadow: shadow, shadows: @shadows, output: output, outline: outline, outline_scale: outline_scale,
-        edges: edges, ssao: ssao, clip_plane: clip_plane, flip_cull: flip_cull?)
+        edges: edges, ssao: ssao, clip_plane: clip_plane, flip_cull: flip_cull?, debug_view: debug_view)
     end
 
     def outline_mask : self?

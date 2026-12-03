@@ -155,4 +155,20 @@ describe G::Mesh3DUniforms do
         clip_plane: StaticArray[0_f32, 0_f32, 0_f32, 0_f32], inverse_view_projection: identity, shadow_bottom_up: false)
     end
   end
+  it "carries the frame's debug view in options.w" do
+    uniforms = G::Mesh3DUniforms.new
+    identity = Garnet::Math::Mat4.identity
+    uniforms.frame(view_projection: identity, environment: Array.new(92, 0_f32), probe: Array.new(24, 0_f32),
+      spots: Array.new(32, 0_f32), bound_shadows: Array.new(192, 0_f32), cascade_shadows: Array.new(60, 0_f32),
+      scene_env: Array.new(8, 0_f32), shadow_view: identity, shadow: StaticArray[0_f32, 0_f32, 0_f32, 0_f32],
+      clip_plane: StaticArray[0_f32, 0_f32, 0_f32, 0_f32], inverse_view_projection: identity, shadow_bottom_up: false,
+      debug_view: G::DebugView3D::Normals)
+    batch = G::DrawBatch3D.collect([G::Draw3D.new(G::Mesh3D::PLANE, identity)]).first
+    bytes = uniforms.draw(batch, uvs: false, normals: true, colors: false, premultiplied: false, base_bottom_up: false,
+      map_flags: StaticArray[0_f32, 0_f32, 0_f32, 0_f32], outline: StaticArray[0_f32, 0_f32, 0_f32, 0_f32],
+      scene_depth_params: StaticArray[0_f32, 0_f32, 0_f32, 0_f32])
+    fields = Mesh3D::Draw3D::FIELDS.to_h { |field| {field.name, field.offset} }
+    float(bytes, fields["options"] + 12).should eq(G::DebugView3D::Normals.uniform)
+    G::DebugView3D::Normals.uniform.should eq(3_f32)
+  end
 end

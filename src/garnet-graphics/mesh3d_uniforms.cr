@@ -1,4 +1,5 @@
 require "./shaders/mesh3d"
+require "./frame3d"
 
 module Garnet::Graphics
   # Packs the per-draw `Shaders::Mesh3D::Draw3D` uniform block that every
@@ -8,13 +9,16 @@ module Garnet::Graphics
   class Mesh3DUniforms
     getter block = Shaders::Mesh3D::Draw3D.new
     @shadow_bottom_up = false
+    @debug_view = DebugView3D::Lit
 
     # Sets the values shared by every draw of a frame. *shadow_bottom_up*
-    # says the renderer stores the shadow atlas with its rows bottom-up.
+    # says the renderer stores the shadow atlas with its rows bottom-up;
+    # *debug_view* is the frame's `Frame3D#debug_view`.
     def frame(*, view_projection : Garnet::Math::Mat4, environment : Indexable(Float32), probe : Indexable(Float32),
               spots : Indexable(Float32), bound_shadows : Indexable(Float32), cascade_shadows : Indexable(Float32),
               scene_env : Indexable(Float32), shadow_view : Garnet::Math::Mat4, shadow : Indexable(Float32),
-              clip_plane : Indexable(Float32), inverse_view_projection : Garnet::Math::Mat4, shadow_bottom_up : Bool) : self
+              clip_plane : Indexable(Float32), inverse_view_projection : Garnet::Math::Mat4, shadow_bottom_up : Bool,
+              debug_view : DebugView3D = DebugView3D::Lit) : self
       block.view_projection = view_projection
       vectors(environment, 23) { |index, vector| block.set_environment(index, vector) }
       vectors(probe, 6) { |index, vector| block.set_diffuse_probe(index, vector) }
@@ -27,6 +31,7 @@ module Garnet::Graphics
       block.clip_plane = clip_plane
       block.inverse_view_projection = inverse_view_projection
       @shadow_bottom_up = shadow_bottom_up
+      @debug_view = debug_view
       self
     end
 
@@ -50,7 +55,7 @@ module Garnet::Graphics
       uv = material.uv_transform
       block.uv_u = StaticArray[uv[0], uv[1], uv[2], uv[3]]
       block.uv_v = StaticArray[uv[4], uv[5], uv[6], uv[7]]
-      block.options = StaticArray[flag(colors), flag(base_bottom_up), flag(@shadow_bottom_up), 0_f32]
+      block.options = StaticArray[flag(colors), flag(base_bottom_up), flag(@shadow_bottom_up), @debug_view.uniform]
       physical = material.physical_uniforms
       block.physical = StaticArray[physical[0], physical[1], physical[2], physical[3]]
       block.emission = StaticArray[physical[4], physical[5], physical[6], physical[7]]

@@ -482,6 +482,33 @@ its weight at any distance:
 - `Frame3D#outline_scale` multiplies both kinds of width, so one set of
   materials looks the same at any render resolution or pixel density.
 
+### Debug views and GPU timings
+
+`Frame3D#debug_view = DebugView3D::Normals` (or pass `debug_view:` to
+`Frame3D.new`) swaps a color frame's lit image for a view used to inspect
+the scene:
+
+- `Wireframe`: triangle edges in a flat color.
+- `Albedo`: unlit base color.
+- `Normals`: world-space shading normals.
+- `Depth`: distance from the eye.
+- `Overdraw`: additive shading count, with depth testing off.
+- `ShadowCascades`: which cascaded-shadow cascade covers each pixel.
+
+Debug views draw every batch with the built-in mesh program and leave out
+outlines, edges, SSAO and planar reflections.
+
+`renderer.gpu_timings` returns per-pass GPU times where the backend can
+measure them: Metal and Vulkan do; OpenGL returns `nil`.
+
+```crystal
+if timings = renderer.gpu_timings
+  timings.enabled = true
+  # Later frames: the most recent resolved frame, a few frames behind.
+  timings.latest.each { |pass| puts "#{pass.name} #{pass.milliseconds.round(2)} ms" }
+end
+```
+
 ### Custom fragment programs
 
 A custom `Fragment3D` replaces a material's fragment stage and keeps its
