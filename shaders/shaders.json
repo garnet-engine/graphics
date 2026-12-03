@@ -10,6 +10,7 @@
     "foliage_wind.slang",
     "fire_particle.slang",
     "light_shaft.slang",
+    "projected_decal.slang",
     "edges3d.slang",
     "ssao3d.slang",
     "draw2d.slang"
