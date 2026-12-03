@@ -11,11 +11,14 @@ module Garnet::Graphics
     getter? compute : Bool
     getter? storage_buffers : Bool
     getter? storage_images : Bool
+    getter? ray_tracing : Bool
+    getter? mesh_shaders : Bool
     getter max_lights_per_view : Int32
     getter max_instances_per_batch : Int32
 
     def initialize(*, @compute : Bool = false, @storage_buffers : Bool = false,
-                   @storage_images : Bool = false, @max_lights_per_view : Int32 = 8,
+                   @storage_images : Bool = false, @ray_tracing : Bool = false,
+                   @mesh_shaders : Bool = false, @max_lights_per_view : Int32 = 8,
                    @max_instances_per_batch : Int32 = 32)
       raise ArgumentError.new("max_lights_per_view must be positive") unless @max_lights_per_view > 0
       raise ArgumentError.new("max_instances_per_batch must be positive") unless @max_instances_per_batch > 0
