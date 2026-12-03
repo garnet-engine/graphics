@@ -270,7 +270,7 @@
     },
     {
       "name": "Draw3D",
-      "size": 12288,
+      "size": 12272,
       "fields": [
         {
           "name": "viewProjection",
@@ -431,12 +431,6 @@
           "size": 32,
           "count": 2,
           "stride": 16
-        },
-        {
-          "name": "uvSets",
-          "type": "float4",
-          "offset": 12272,
-          "size": 16
         }
       ]
     }

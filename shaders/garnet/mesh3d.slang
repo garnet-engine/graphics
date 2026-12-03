@@ -47,7 +47,9 @@ public struct Draw3D {
     public float4 physical;
     // rgb = emission, w = occlusion strength.
     public float4 emission;
-    // One per physical map: 0 = absent, 1 = rows top-down, -1 = rows bottom-up.
+    // One per physical map (metallic-roughness, normal, occlusion, emissive):
+    // 0 = absent, otherwise +-(1 + the UV set it samples), negative when its
+    // rows are stored bottom-up. See `mapUVSet`.
     public float4 mapFlags;
     public float4 diffuseProbe[6];
     public float4 spotCones[8];
@@ -62,10 +64,6 @@ public struct Draw3D {
     public float4 cascadeShadow[15];
     // [0] = (time, wind.x, wind.z, wind strength), [1] = (interactor.xyz, radius).
     public float4 sceneEnv[2];
-    // The UV set (0-3) each physical map samples: x = metallic-roughness,
-    // y = normal, z = occlusion, w = emissive. Appended last so programs
-    // generated against the earlier block keep their offsets.
-    public float4 uvSets;
 };
 
 [[vk::binding(0, 0)]] public Sampler2D base;
@@ -107,7 +105,7 @@ public struct Varyings {
     [[vk::location(7)]] public float2 texcoord3 : TEXCOORD3;
 };
 
-// UV set *set* (0-3) of a fragment; see `Draw3D.material.w` and `Draw3D.uvSets`.
+// UV set *set* (0-3) of a fragment; see `Draw3D.material.w` and `mapUVSet`.
 public float2 uvSet(Varyings input, float set) {
     if (set > 2.5) return input.texcoord3;
     if (set > 1.5) return input.texcoord2;
@@ -153,6 +151,11 @@ public float3 flatNormal(float3 worldPosition) {
 
 // The texture coordinate of an image-space *uv* (v down) in a texture whose
 // rows are stored bottom-up when *flag* is negative.
+// The UV set a physical map with `Draw3D.mapFlags` value *flag* samples.
+public float mapUVSet(float flag) {
+    return abs(flag) - 1.0;
+}
+
 public float2 orientedUV(float2 uv, float flag) {
     return flag < 0.0 ? float2(uv.x, 1.0 - uv.y) : uv;
 }
