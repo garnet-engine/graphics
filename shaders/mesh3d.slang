@@ -111,7 +111,7 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     if (draw.shadow.w == 2.0) {
         float3 q = cubeShadowCoordinates(worldPosition - column(draw.shadowView, 3).xyz, draw.shadowView,
                                          textureExtent(shadowImage));
-        float depth = unpackDepth(shadowImage.Sample(draw.options.z > 0.0 ? float2(q.x, 1.0 - q.y) : q.xy).rgb);
+        float depth = unpackDepth(shadowImage.SampleLevel(draw.options.z > 0.0 ? float2(q.x, 1.0 - q.y) : q.xy, 0.0).rgb);
         visibility = q.z - draw.shadow.x > depth ? 1.0 - draw.shadow.y : 1.0;
     } else if (draw.shadow.w == 4.0 || draw.shadow.w == 5.0) {
         visibility = cascadeShadowVisibility(worldPosition);
@@ -125,7 +125,7 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
             float blocked = 0.0;
             for (int y = -radius; y <= radius; y++) {
                 for (int x = -radius; x <= radius; x++) {
-                    float depth = unpackDepth(shadowImage.Sample(shadowUV + float2(x, y) * texelSize).rgb);
+                    float depth = unpackDepth(shadowImage.SampleLevel(shadowUV + float2(x, y) * texelSize, 0.0).rgb);
                     blocked += q.z - draw.shadow.x > depth ? 1.0 : 0.0;
                 }
             }

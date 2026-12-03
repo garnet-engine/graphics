@@ -12,6 +12,10 @@
 // derivative toward the top of the rendered image, and every texture that a
 // renderer stores with its rows bottom-up says so in `Draw3D.options` or
 // `Draw3D.mapFlags`.
+//
+// Shadow atlases and depth images have a single level: read them with
+// `SampleLevel(uv, 0.0)`. Their filter loops vary per pixel, where implicit
+// derivatives are undefined and Direct3D's compiler rejects them.
 module mesh3d;
 
 __exported import garnet.physical;

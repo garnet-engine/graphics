@@ -646,8 +646,7 @@ fragment stylizedLitFragment_out stylizedLitFragment(stylizedLitFragment_in in [
                             float2 _2990 = _2704.xy + (fast::clamp(_2969 + ((float2(cos(_3100), sin(_3100)) * sqrt((_3094 + 0.5) * 0.125)) * 5.5), float2(0.5), _2964 - float2(0.5)) / _3091);
                             float _2992 = _2990.y;
                             _2990.y = mix(_2992, 1.0 - _2992, draw.options.z);
-                            float4 _2997 = shadowImage.sample(shadowImageSmplr, _2990);
-                            float _3107 = dot(_2997.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                            float _3107 = dot(shadowImage.sample(shadowImageSmplr, _2990, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                             if (_3107 < (_2938.z - _2706))
                             {
                                 _2926 += _3107;
@@ -676,7 +675,7 @@ fragment stylizedLitFragment_out stylizedLitFragment(stylizedLitFragment_in in [
                             float2 _3047 = _2704.xy + (fast::clamp(_2969 + ((float2(cos(_3116), sin(_3116)) * sqrt((_3110 + 0.5) * 0.0625)) * _3029), float2(0.5), _2964 - float2(0.5)) / _3091);
                             float _3049 = _3047.y;
                             _3047.y = mix(_3049, 1.0 - _3049, draw.options.z);
-                            if ((_3024 - _2706) > dot(shadowImage.sample(shadowImageSmplr, _3047).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                            if ((_3024 - _2706) > dot(shadowImage.sample(shadowImageSmplr, _3047, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                             {
                                 _2926 = 1.0;
                             }
@@ -776,8 +775,7 @@ fragment stylizedLitFragment_out stylizedLitFragment(stylizedLitFragment_in in [
                                     float2 _3193 = _2744.xy + (fast::clamp(_3172 + ((float2(cos(_3303), sin(_3303)) * sqrt((_3297 + 0.5) * 0.125)) * 5.5), float2(0.5), _3167 - float2(0.5)) / _3294);
                                     float _3195 = _3193.y;
                                     _3193.y = mix(_3195, 1.0 - _3195, draw.options.z);
-                                    float4 _3200 = shadowImage.sample(shadowImageSmplr, _3193);
-                                    float _3310 = dot(_3200.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                                    float _3310 = dot(shadowImage.sample(shadowImageSmplr, _3193, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                                     if (_3310 < (_3141.z - _2746))
                                     {
                                         _3129 += _3310;
@@ -806,7 +804,7 @@ fragment stylizedLitFragment_out stylizedLitFragment(stylizedLitFragment_in in [
                                     float2 _3250 = _2744.xy + (fast::clamp(_3172 + ((float2(cos(_3319), sin(_3319)) * sqrt((_3313 + 0.5) * 0.0625)) * _3232), float2(0.5), _3167 - float2(0.5)) / _3294);
                                     float _3252 = _3250.y;
                                     _3250.y = mix(_3252, 1.0 - _3252, draw.options.z);
-                                    if ((_3227 - _2746) > dot(shadowImage.sample(shadowImageSmplr, _3250).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                    if ((_3227 - _2746) > dot(shadowImage.sample(shadowImageSmplr, _3250, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                     {
                                         _3129 = 1.0;
                                     }
@@ -897,8 +895,7 @@ fragment stylizedLitFragment_out stylizedLitFragment(stylizedLitFragment_in in [
                     }
                     float _3361 = float(_2517);
                     float _3367 = (_3361 * 2.3999631404876708984375) + _2533;
-                    float4 _2829 = shadowImage.sample(shadowImageSmplr, fast::clamp(_3327 + (((float2(cos(_3367), sin(_3367)) * sqrt((_3361 + 0.5) * 0.125)) * 6.5) * _2813), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)));
-                    float _3374 = dot(_2829.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                    float _3374 = dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_3327 + (((float2(cos(_3367), sin(_3367)) * sqrt((_3361 + 0.5) * 0.125)) * 6.5) * _2813), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                     if (_3374 < (_2785.z - _2777))
                     {
                         _2519 += _3374;
@@ -924,7 +921,7 @@ fragment stylizedLitFragment_out stylizedLitFragment(stylizedLitFragment_in in [
                     }
                     float _3377 = float(_2517);
                     float _3383 = (_3377 * 2.3999631404876708984375) + _2533;
-                    if ((_2852 - _2777) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_3327 + (((float2(cos(_3383), sin(_3383)) * sqrt((_3377 + 0.5) * 0.0625)) * _2861) * _2813), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375))).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                    if ((_2852 - _2777) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_3327 + (((float2(cos(_3383), sin(_3383)) * sqrt((_3377 + 0.5) * 0.0625)) * _2861) * _2813), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                     {
                         _2519 = 1.0;
                     }

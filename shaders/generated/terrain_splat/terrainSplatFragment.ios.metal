@@ -567,8 +567,7 @@ fragment terrainSplatFragment_out terrainSplatFragment(terrainSplatFragment_in i
                             float2 _3503 = _3217.xy + (fast::clamp(_3482 + ((float2(cos(_3613), sin(_3613)) * sqrt((_3607 + 0.5) * 0.125)) * 5.5), float2(0.5), _3477 - float2(0.5)) / _3604);
                             float _3505 = _3503.y;
                             _3503.y = mix(_3505, 1.0 - _3505, draw.options.z);
-                            float4 _3510 = shadowImage.sample(shadowImageSmplr, _3503);
-                            float _3620 = dot(_3510.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                            float _3620 = dot(shadowImage.sample(shadowImageSmplr, _3503, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                             if (_3620 < (_3451.z - _3219))
                             {
                                 _3439 += _3620;
@@ -597,7 +596,7 @@ fragment terrainSplatFragment_out terrainSplatFragment(terrainSplatFragment_in i
                             float2 _3560 = _3217.xy + (fast::clamp(_3482 + ((float2(cos(_3629), sin(_3629)) * sqrt((_3623 + 0.5) * 0.0625)) * _3542), float2(0.5), _3477 - float2(0.5)) / _3604);
                             float _3562 = _3560.y;
                             _3560.y = mix(_3562, 1.0 - _3562, draw.options.z);
-                            if ((_3537 - _3219) > dot(shadowImage.sample(shadowImageSmplr, _3560).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                            if ((_3537 - _3219) > dot(shadowImage.sample(shadowImageSmplr, _3560, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                             {
                                 _3439 = 1.0;
                             }
@@ -697,8 +696,7 @@ fragment terrainSplatFragment_out terrainSplatFragment(terrainSplatFragment_in i
                                     float2 _3706 = _3257.xy + (fast::clamp(_3685 + ((float2(cos(_3816), sin(_3816)) * sqrt((_3810 + 0.5) * 0.125)) * 5.5), float2(0.5), _3680 - float2(0.5)) / _3807);
                                     float _3708 = _3706.y;
                                     _3706.y = mix(_3708, 1.0 - _3708, draw.options.z);
-                                    float4 _3713 = shadowImage.sample(shadowImageSmplr, _3706);
-                                    float _3823 = dot(_3713.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                                    float _3823 = dot(shadowImage.sample(shadowImageSmplr, _3706, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                                     if (_3823 < (_3654.z - _3259))
                                     {
                                         _3642 += _3823;
@@ -727,7 +725,7 @@ fragment terrainSplatFragment_out terrainSplatFragment(terrainSplatFragment_in i
                                     float2 _3763 = _3257.xy + (fast::clamp(_3685 + ((float2(cos(_3832), sin(_3832)) * sqrt((_3826 + 0.5) * 0.0625)) * _3745), float2(0.5), _3680 - float2(0.5)) / _3807);
                                     float _3765 = _3763.y;
                                     _3763.y = mix(_3765, 1.0 - _3765, draw.options.z);
-                                    if ((_3740 - _3259) > dot(shadowImage.sample(shadowImageSmplr, _3763).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                    if ((_3740 - _3259) > dot(shadowImage.sample(shadowImageSmplr, _3763, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                     {
                                         _3642 = 1.0;
                                     }
@@ -818,8 +816,7 @@ fragment terrainSplatFragment_out terrainSplatFragment(terrainSplatFragment_in i
                     }
                     float _3874 = float(_3030);
                     float _3880 = (_3874 * 2.3999631404876708984375) + _3046;
-                    float4 _3342 = shadowImage.sample(shadowImageSmplr, fast::clamp(_3840 + (((float2(cos(_3880), sin(_3880)) * sqrt((_3874 + 0.5) * 0.125)) * 6.5) * _3326), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)));
-                    float _3887 = dot(_3342.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                    float _3887 = dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_3840 + (((float2(cos(_3880), sin(_3880)) * sqrt((_3874 + 0.5) * 0.125)) * 6.5) * _3326), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                     if (_3887 < (_3298.z - _3290))
                     {
                         _3032 += _3887;
@@ -845,7 +842,7 @@ fragment terrainSplatFragment_out terrainSplatFragment(terrainSplatFragment_in i
                     }
                     float _3890 = float(_3030);
                     float _3896 = (_3890 * 2.3999631404876708984375) + _3046;
-                    if ((_3365 - _3290) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_3840 + (((float2(cos(_3896), sin(_3896)) * sqrt((_3890 + 0.5) * 0.0625)) * _3374) * _3326), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375))).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                    if ((_3365 - _3290) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_3840 + (((float2(cos(_3896), sin(_3896)) * sqrt((_3890 + 0.5) * 0.0625)) * _3374) * _3326), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                     {
                         _3032 = 1.0;
                     }

@@ -427,8 +427,7 @@ fragment stylizedWaterFragment_out stylizedWaterFragment(stylizedWaterFragment_i
                             float2 _2616 = _2330.xy + (fast::clamp(_2595 + ((float2(cos(_2726), sin(_2726)) * sqrt((_2720 + 0.5) * 0.125)) * 5.5), float2(0.5), _2590 - float2(0.5)) / _2717);
                             float _2618 = _2616.y;
                             _2616.y = mix(_2618, 1.0 - _2618, draw.options.z);
-                            float4 _2623 = shadowImage.sample(shadowImageSmplr, _2616);
-                            float _2733 = dot(_2623.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                            float _2733 = dot(shadowImage.sample(shadowImageSmplr, _2616, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                             if (_2733 < (_2564.z - _2332))
                             {
                                 _2552 += _2733;
@@ -457,7 +456,7 @@ fragment stylizedWaterFragment_out stylizedWaterFragment(stylizedWaterFragment_i
                             float2 _2673 = _2330.xy + (fast::clamp(_2595 + ((float2(cos(_2742), sin(_2742)) * sqrt((_2736 + 0.5) * 0.0625)) * _2655), float2(0.5), _2590 - float2(0.5)) / _2717);
                             float _2675 = _2673.y;
                             _2673.y = mix(_2675, 1.0 - _2675, draw.options.z);
-                            if ((_2650 - _2332) > dot(shadowImage.sample(shadowImageSmplr, _2673).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                            if ((_2650 - _2332) > dot(shadowImage.sample(shadowImageSmplr, _2673, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                             {
                                 _2552 = 1.0;
                             }
@@ -557,8 +556,7 @@ fragment stylizedWaterFragment_out stylizedWaterFragment(stylizedWaterFragment_i
                                     float2 _2819 = _2370.xy + (fast::clamp(_2798 + ((float2(cos(_2929), sin(_2929)) * sqrt((_2923 + 0.5) * 0.125)) * 5.5), float2(0.5), _2793 - float2(0.5)) / _2920);
                                     float _2821 = _2819.y;
                                     _2819.y = mix(_2821, 1.0 - _2821, draw.options.z);
-                                    float4 _2826 = shadowImage.sample(shadowImageSmplr, _2819);
-                                    float _2936 = dot(_2826.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                                    float _2936 = dot(shadowImage.sample(shadowImageSmplr, _2819, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                                     if (_2936 < (_2767.z - _2372))
                                     {
                                         _2755 += _2936;
@@ -587,7 +585,7 @@ fragment stylizedWaterFragment_out stylizedWaterFragment(stylizedWaterFragment_i
                                     float2 _2876 = _2370.xy + (fast::clamp(_2798 + ((float2(cos(_2945), sin(_2945)) * sqrt((_2939 + 0.5) * 0.0625)) * _2858), float2(0.5), _2793 - float2(0.5)) / _2920);
                                     float _2878 = _2876.y;
                                     _2876.y = mix(_2878, 1.0 - _2878, draw.options.z);
-                                    if ((_2853 - _2372) > dot(shadowImage.sample(shadowImageSmplr, _2876).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                    if ((_2853 - _2372) > dot(shadowImage.sample(shadowImageSmplr, _2876, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                     {
                                         _2755 = 1.0;
                                     }
@@ -678,8 +676,7 @@ fragment stylizedWaterFragment_out stylizedWaterFragment(stylizedWaterFragment_i
                     }
                     float _2987 = float(_2143);
                     float _2993 = (_2987 * 2.3999631404876708984375) + _2159;
-                    float4 _2455 = shadowImage.sample(shadowImageSmplr, fast::clamp(_2953 + (((float2(cos(_2993), sin(_2993)) * sqrt((_2987 + 0.5) * 0.125)) * 6.5) * _2439), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)));
-                    float _3000 = dot(_2455.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                    float _3000 = dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2953 + (((float2(cos(_2993), sin(_2993)) * sqrt((_2987 + 0.5) * 0.125)) * 6.5) * _2439), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                     if (_3000 < (_2411.z - _2403))
                     {
                         _2145 += _3000;
@@ -705,7 +702,7 @@ fragment stylizedWaterFragment_out stylizedWaterFragment(stylizedWaterFragment_i
                     }
                     float _3003 = float(_2143);
                     float _3009 = (_3003 * 2.3999631404876708984375) + _2159;
-                    if ((_2478 - _2403) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2953 + (((float2(cos(_3009), sin(_3009)) * sqrt((_3003 + 0.5) * 0.0625)) * _2487) * _2439), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375))).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                    if ((_2478 - _2403) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2953 + (((float2(cos(_3009), sin(_3009)) * sqrt((_3003 + 0.5) * 0.0625)) * _2487) * _2439), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                     {
                         _2145 = 1.0;
                     }

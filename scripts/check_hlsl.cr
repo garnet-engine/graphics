@@ -7,8 +7,10 @@
 #
 #     crystal run scripts/check_hlsl.cr [-- <generated dir>]
 #
-# A fragment pairs with the vertex entry point of its own program, or with
-# `mesh3dVertex` when its program has none (the `Materials3D` programs).
+# A fragment pairs with the vertex entry point of its own program whose name
+# matches (`presentFragment` with `presentVertex`), else the program's first
+# one, or with `mesh3dVertex` when its program has none (the `Materials3D`
+# programs).
 #
 # Set `FXC` to an `fxc.exe` path, or put one on PATH (a Visual Studio developer
 # prompt does); otherwise the newest Windows 10/11 SDK's x64 `fxc.exe` is used.
@@ -76,8 +78,10 @@ begin
     manifest = JSON.parse(File.read(manifest_path))
     program_dir = File.dirname(manifest_path)
     entries = manifest["entries"].as_a.map { |entry| {entry["name"].as_s, entry["stage"].as_s} }
-    own_vertex = entries.find(&.[1].==("vertex")).try(&.[0])
+    vertices = entries.select(&.[1].==("vertex")).map(&.[0])
     entries.each do |name, stage|
+      # `presentFragment` pairs with `presentVertex`; otherwise the program's first vertex.
+      own_vertex = vertices.find(&.==(name.sub(/Fragment\z/, "Vertex"))) || vertices.first?
       profile = PROFILES[stage]? || abort "#{manifest_path}: no HLSL profile for stage #{stage}"
       source = File.join(program_dir, "#{name}.hlsl")
       listing_path = File.join(listing_dir, "#{name}.asm")

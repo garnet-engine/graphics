@@ -759,7 +759,7 @@ void frag_main()
             {
                 _31 = _4217.xy;
             }
-            if ((_4217.z - draw_shadow.x) > dot(shadowImage.Sample(_shadowImage_sampler, _31).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+            if ((_4217.z - draw_shadow.x) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _31, 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
             {
                 ambientOcclusion = 1.0f - draw_shadow.y;
             }
@@ -980,7 +980,7 @@ void frag_main()
                                 float2 _3987 = _3850.xy + (clamp((_3889.xy * _3949) + float2(float(_3894), float(_3892)), 0.5f.xx, _3949 - 0.5f.xx) / _3734);
                                 float _3989 = _3987.y;
                                 _3987.y = lerp(_3989, 1.0f - _3989, draw_options.z);
-                                if ((_3889.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.Sample(_shadowImage_sampler, _3987).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+                                if ((_3889.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _3987, 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
                                 {
                                     _3896 = 1.0f;
                                 }
@@ -1111,7 +1111,7 @@ void frag_main()
                                         float2 _4135 = _3879.xy + (clamp((_4037.xy * _4097) + float2(float(_4042), float(_4040)), 0.5f.xx, _4097 - 0.5f.xx) / _3734);
                                         float _4137 = _4135.y;
                                         _4135.y = lerp(_4137, 1.0f - _4137, draw_options.z);
-                                        if ((_4037.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.Sample(_shadowImage_sampler, _4135).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+                                        if ((_4037.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _4135, 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
                                         {
                                             _4044 = 1.0f;
                                         }
@@ -1218,7 +1218,7 @@ void frag_main()
                                 {
                                     break;
                                 }
-                                if ((q.z - draw_shadow.x) > dot(shadowImage.Sample(_shadowImage_sampler, _3632 + (float2(float(x), float(y)) * _2243)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+                                if ((q.z - draw_shadow.x) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _3632 + (float2(float(x), float(y)) * _2243), 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
                                 {
                                     ambientOcclusion = 1.0f;
                                 }
@@ -1570,7 +1570,7 @@ void frag_main()
                                 float2 _5071 = _4934.xy + (clamp((_4973.xy * _5033) + float2(float(_4978), float(_4976)), 0.5f.xx, _5033 - 0.5f.xx) / _4818);
                                 float _5073 = _5071.y;
                                 _5071.y = lerp(_5073, 1.0f - _5073, draw_options.z);
-                                if ((_4973.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.Sample(_shadowImage_sampler, _5071).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+                                if ((_4973.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _5071, 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
                                 {
                                     _4980 = 1.0f;
                                 }
@@ -1696,7 +1696,7 @@ void frag_main()
                                         float2 _5219 = _4963.xy + (clamp((_5121.xy * _5181) + float2(float(_5126), float(_5124)), 0.5f.xx, _5181 - 0.5f.xx) / _4818);
                                         float _5221 = _5219.y;
                                         _5219.y = lerp(_5221, 1.0f - _5221, draw_options.z);
-                                        if ((_5121.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.Sample(_shadowImage_sampler, _5219).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+                                        if ((_5121.z - draw_cascadeShadow.data[13].y) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _5219, 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
                                         {
                                             _5128 = 1.0f;
                                         }
@@ -1931,7 +1931,7 @@ void frag_main()
                                 float2 _4532 = draw_boundShadow.data[_2492].xy + (clamp((_4420.xy * _4432) + float2(float(_4425), float(_4423)), 0.5f.xx, _4432 - 0.5f.xx) / _4417);
                                 float _4534 = _4532.y;
                                 _4532.y = lerp(_4534, 1.0f - _4534, draw_options.z);
-                                if ((_4420.z - draw_boundShadow.data[_2458].x) > dot(shadowImage.Sample(_shadowImage_sampler, _4532).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
+                                if ((_4420.z - draw_boundShadow.data[_2458].x) > dot(shadowImage.SampleLevel(_shadowImage_sampler, _4532, 0.0f).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f)))
                                 {
                                     _4427 = 1.0f;
                                 }

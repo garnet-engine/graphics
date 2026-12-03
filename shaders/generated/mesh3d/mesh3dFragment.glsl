@@ -726,7 +726,7 @@ void main()
             {
                 _31 = _4212.xy;
             }
-            if ((_4212.z - draw.shadow.x) > dot(texture(garnet_sampler1, _31).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+            if ((_4212.z - draw.shadow.x) > dot(textureLod(garnet_sampler1, _31, 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
             {
                 ambientOcclusion = 1.0 - draw.shadow.y;
             }
@@ -946,7 +946,7 @@ void main()
                                 vec2 _3982 = _3845.xy + (clamp((_3884.xy * _3944) + vec2(float(_3889), float(_3887)), vec2(0.5), _3944 - vec2(0.5)) / _3729);
                                 float _3984 = _3982.y;
                                 _3982.y = mix(_3984, 1.0 - _3984, draw.options.z);
-                                if ((_3884.z - draw.cascadeShadow.data[13].y) > dot(texture(garnet_sampler1, _3982).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((_3884.z - draw.cascadeShadow.data[13].y) > dot(textureLod(garnet_sampler1, _3982, 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     _3891 = 1.0;
                                 }
@@ -1077,7 +1077,7 @@ void main()
                                         vec2 _4130 = _3874.xy + (clamp((_4032.xy * _4092) + vec2(float(_4037), float(_4035)), vec2(0.5), _4092 - vec2(0.5)) / _3729);
                                         float _4132 = _4130.y;
                                         _4130.y = mix(_4132, 1.0 - _4132, draw.options.z);
-                                        if ((_4032.z - draw.cascadeShadow.data[13].y) > dot(texture(garnet_sampler1, _4130).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                        if ((_4032.z - draw.cascadeShadow.data[13].y) > dot(textureLod(garnet_sampler1, _4130, 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                         {
                                             _4039 = 1.0;
                                         }
@@ -1182,7 +1182,7 @@ void main()
                                 {
                                     break;
                                 }
-                                if ((q.z - draw.shadow.x) > dot(texture(garnet_sampler1, _3627 + (vec2(float(x), float(y)) * _2241)).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((q.z - draw.shadow.x) > dot(textureLod(garnet_sampler1, _3627 + (vec2(float(x), float(y)) * _2241), 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     ambientOcclusion = 1.0;
                                 }
@@ -1533,7 +1533,7 @@ void main()
                                 vec2 _5066 = _4929.xy + (clamp((_4968.xy * _5028) + vec2(float(_4973), float(_4971)), vec2(0.5), _5028 - vec2(0.5)) / _4813);
                                 float _5068 = _5066.y;
                                 _5066.y = mix(_5068, 1.0 - _5068, draw.options.z);
-                                if ((_4968.z - draw.cascadeShadow.data[13].y) > dot(texture(garnet_sampler1, _5066).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((_4968.z - draw.cascadeShadow.data[13].y) > dot(textureLod(garnet_sampler1, _5066, 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     _4975 = 1.0;
                                 }
@@ -1659,7 +1659,7 @@ void main()
                                         vec2 _5214 = _4958.xy + (clamp((_5116.xy * _5176) + vec2(float(_5121), float(_5119)), vec2(0.5), _5176 - vec2(0.5)) / _4813);
                                         float _5216 = _5214.y;
                                         _5214.y = mix(_5216, 1.0 - _5216, draw.options.z);
-                                        if ((_5116.z - draw.cascadeShadow.data[13].y) > dot(texture(garnet_sampler1, _5214).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                        if ((_5116.z - draw.cascadeShadow.data[13].y) > dot(textureLod(garnet_sampler1, _5214, 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                         {
                                             _5123 = 1.0;
                                         }
@@ -1893,7 +1893,7 @@ void main()
                                 vec2 _4527 = draw.boundShadow.data[_2490].xy + (clamp((_4415.xy * _4427) + vec2(float(_4420), float(_4418)), vec2(0.5), _4427 - vec2(0.5)) / _4412);
                                 float _4529 = _4527.y;
                                 _4527.y = mix(_4529, 1.0 - _4529, draw.options.z);
-                                if ((_4415.z - draw.boundShadow.data[_2456].x) > dot(texture(garnet_sampler1, _4527).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((_4415.z - draw.boundShadow.data[_2456].x) > dot(textureLod(garnet_sampler1, _4527, 0.0).xyz, vec3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     _4422 = 1.0;
                                 }

@@ -93,7 +93,7 @@ public float garnetShadowVisibility(float3 worldPosition) {
     float blocked = 0.0;
     for (int y = -radius; y <= radius; y++)
         for (int x = -radius; x <= radius; x++) {
-            float depth = garnetDecodeShadowDepth(shadowImage.Sample(uv + float2(x, y) * texel).rgb);
+            float depth = garnetDecodeShadowDepth(shadowImage.SampleLevel(uv + float2(x, y) * texel, 0.0).rgb);
             blocked += q.z - draw.shadow.x > depth ? 1.0 : 0.0;
         }
     return 1.0 - draw.shadow.y * blocked / (radius == 1 ? 9.0 : 1.0);
@@ -115,7 +115,7 @@ float garnetTilePCSS(float3 biasedPos, float4x4 vp, float4 tileRect, float depth
         float2 at = clamp(basePx + garnetVogelDiskSample(i, 8, phi) * searchRadius, float2(0.5), tilePx - 0.5);
         float2 uv = tileRect.xy + at / atlasSize;
         uv.y = lerp(uv.y, 1.0 - uv.y, flip);
-        float d = garnetDecodeShadowDepth(shadowImage.Sample(uv).rgb);
+        float d = garnetDecodeShadowDepth(shadowImage.SampleLevel(uv, 0.0).rgb);
         if (d < q.z - depthBias) {
             blockerSum += d;
             blockers++;
@@ -130,7 +130,7 @@ float garnetTilePCSS(float3 biasedPos, float4x4 vp, float4 tileRect, float depth
         float2 at = clamp(basePx + garnetVogelDiskSample(i, 16, phi) * filterRadius, float2(0.5), tilePx - 0.5);
         float2 uv = tileRect.xy + at / atlasSize;
         uv.y = lerp(uv.y, 1.0 - uv.y, flip);
-        float d = garnetDecodeShadowDepth(shadowImage.Sample(uv).rgb);
+        float d = garnetDecodeShadowDepth(shadowImage.SampleLevel(uv, 0.0).rgb);
         occluded += (q.z - depthBias > d) ? 1.0 : 0.0;
     }
     return 1.0 - strength * (occluded / 16.0);
@@ -198,7 +198,7 @@ public float garnetShadowPCSS(float3 worldPos, float3 geomN, float3 sunDir, floa
     int blockers = 0;
     for (int i = 0; i < 8; i++) {
         float2 off = garnetVogelDiskSample(i, 8, phi) * 6.5 * texel;
-        float d = garnetDecodeShadowDepth(shadowImage.Sample(clamp(uv + off, float2(0.001), float2(0.999))).rgb);
+        float d = garnetDecodeShadowDepth(shadowImage.SampleLevel(clamp(uv + off, float2(0.001), float2(0.999)), 0.0).rgb);
         if (d < q.z - depthBias) {
             blockerSum += d;
             blockers++;
@@ -209,7 +209,7 @@ public float garnetShadowPCSS(float3 worldPos, float3 geomN, float3 sunDir, floa
     float occluded = 0.0;
     for (int i = 0; i < 16; i++) {
         float2 off = garnetVogelDiskSample(i, 16, phi) * filterRadius * texel;
-        float d = garnetDecodeShadowDepth(shadowImage.Sample(clamp(uv + off, float2(0.001), float2(0.999))).rgb);
+        float d = garnetDecodeShadowDepth(shadowImage.SampleLevel(clamp(uv + off, float2(0.001), float2(0.999)), 0.0).rgb);
         occluded += (q.z - depthBias > d) ? 1.0 : 0.0;
     }
     return 1.0 - draw.shadow.y * (occluded / 16.0);
