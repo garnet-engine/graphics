@@ -56,6 +56,9 @@ module Garnet::Graphics
     # Volumetric light-shaft ribbons with drifting dust and soft depth.
     LIGHT_SHAFT_PROGRAM = Fragment3D.new(Shaders::LightShaft::LIGHT_SHAFT_FRAGMENT, Shaders::LightShaft::LightShaftParameters)
 
+    # Scene-depth projected PBR box decal (`garnet-decal-v1`).
+    PROJECTED_DECAL_PROGRAM = Fragment3D.new(Shaders::ProjectedDecal::PROJECTED_DECAL_FRAGMENT, Shaders::ProjectedDecal::ProjectedDecalParameters)
+
     def self.stylized_lit(texture : Texture? = nil, *,
                           normal_height_map : Texture? = nil,
                           roughness : Number = 0.65_f32,
@@ -185,6 +188,65 @@ module Garnet::Graphics
       Material3D.new(tint, nil, Sampler3D.new, Alpha3D::Additive, 0.5_f32, true, true,
         program: LIGHT_SHAFT_PROGRAM, parameters: ShaderParameters.new(params), casts_shadow: false,
         soft_depth: soft_depth, reads_scene_depth: true, depth_write: false)
+    end
+
+    # Builds a scene-depth PBR projected box decal material (`garnet-decal-v1`)
+    # for a `Mesh3D::UNIT_BOX` rendered with *world_transform*.
+    #
+    # Local box space is `[-0.5, 0.5]^3`, projecting along local `-Z` onto
+    # surfaces facing local `+Z`. Supports Albedo+Alpha (*albedo*), tangent
+    # Normal (*normal_map*), packed ORM (*orm_map*: R=AO, G=Roughness,
+    # B=Metallic), separate occlusion (*occlusion_map*) and emissive maps.
+    def self.projected_decal(world_transform : Garnet::Math::Mat4, *,
+                             albedo : Texture? = nil,
+                             normal_map : Texture? = nil,
+                             orm_map : Texture? = nil,
+                             occlusion_map : Texture? = nil,
+                             emissive_map : Texture? = nil,
+                             tint : Garnet::Color = Garnet::Color::WHITE,
+                             opacity : Number = 1.0_f32,
+                             metallic : Number = 0.0_f32,
+                             roughness : Number = 0.8_f32,
+                             normal_scale : Number = 1.0_f32,
+                             occlusion_strength : Number = 1.0_f32,
+                             emission : Garnet::Color = Garnet::Color::BLACK,
+                             angle_cutoff : Number = 0.25_f32,
+                             angle_fade : Number = 0.2_f32,
+                             depth_fade : Number = 0.15_f32,
+                             edge_fade : Number = 0.05_f32,
+                             orm_packed : Bool = true,
+                             unlit : Bool = false,
+                             sampler : Sampler3D = Sampler3D.trilinear(Wrap3D::Clamp, Wrap3D::Clamp)) : Material3D
+      inverse = world_transform.inverse_affine_3d? ||
+                raise ArgumentError.new("Projected decal transform must be invertible")
+      forward = Garnet::Math::Vec3.new(world_transform[8], world_transform[9], world_transform[10])
+      forward = forward.length_squared > 1e-12 ? forward.normalized : Garnet::Math::Vec3.new(0_f32, 0_f32, 1_f32)
+      right = Garnet::Math::Vec3.new(world_transform[0], world_transform[1], world_transform[2])
+      right = right.length_squared > 1e-12 ? right.normalized : Garnet::Math::Vec3.new(1_f32, 0_f32, 0_f32)
+
+      params = Shaders::ProjectedDecal::ProjectedDecalParameters.new
+      params.inverse_model = inverse
+      params.decal_forward = StaticArray[forward.x, forward.y, forward.z]
+      params.decal_right = StaticArray[right.x, right.y, right.z]
+      params.opacity = opacity.to_f32.clamp(0_f32, 1_f32)
+      params.angle_cutoff = angle_cutoff.to_f32.clamp(0_f32, 0.999_f32)
+      params.angle_fade = angle_fade.to_f32.clamp(0_f32, 1_f32)
+      params.depth_fade = depth_fade.to_f32.clamp(0_f32, 0.5_f32)
+      params.edge_fade = edge_fade.to_f32.clamp(0_f32, 0.5_f32)
+      params.orm_packed = orm_packed
+
+      orm_entry = orm_map.try { |tex| MaterialMap3D.new(tex, sampler) }
+      normal_entry = normal_map.try { |tex| MaterialMap3D.new(tex, sampler) }
+      ao_entry = occlusion_map.try { |tex| MaterialMap3D.new(tex, sampler) }
+      em_entry = emissive_map.try { |tex| MaterialMap3D.new(tex, sampler) }
+      phys = PhysicalMaterial3D.new(metallic, roughness, emission,
+        metallic_roughness_map: orm_entry, normal_map: normal_entry,
+        normal_scale: normal_scale, occlusion_map: ao_entry,
+        occlusion_strength: occlusion_strength, emissive_map: em_entry)
+
+      Material3D.new(tint, albedo, sampler, Alpha3D::Blend, 0.5_f32, unlit, false,
+        program: PROJECTED_DECAL_PROGRAM, parameters: ShaderParameters.new(params),
+        casts_shadow: false, physical: phys, reads_scene_depth: true, depth_write: false)
     end
   end
 end

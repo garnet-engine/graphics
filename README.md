@@ -651,3 +651,22 @@ from an environment image. Assign it through `Environment3D.new(diffuse_probe: p
 The probe illuminates the diffuse lobe of physical materials, using the
 same surface normals and ambient occlusion as the direct-light material.
 The image's top is +Y and its longitude seam starts at +X.
+
+### 3D Color-Grading LUTs (`garnet-lut-v1`)
+
+`ColorLUT` grades 2D and 3D render targets using a horizontal-strip `(N*N) x N`
+3D lookup table across all renderers. `ColorLUT.parse_cube`, `ColorLUT.from_cube`,
+`ColorLUT.from_cube_file` and `ColorLUT.to_cube` read and write Adobe `.cube`
+3D LUTs (such as 33³ color grades), `ColorLUT.sample` performs matching CPU
+trilinear sampling, and `ColorLUTAsset` parses and validates `garnet-lut-v1`
+(`.lut.json`) descriptors.
+
+### PBR Projected Decals (`garnet-decal-v1`)
+
+`Materials3D.projected_decal(world_transform, albedo:, normal_map:, orm_map:, ...)`
+projects a PBR decal volume (`Mesh3D::UNIT_BOX`, `[-0.5, 0.5]^3`) onto opaque
+3D geometry via `sceneDepthImage`, supporting Albedo+Alpha, Normal, packed ORM
+(R=AO, G=Roughness, B=Metallic), separate occlusion and emissive maps with
+surface-angle, depth and edge attenuation across GL, Metal, Vulkan and D3D12.
+`DecalAsset` parses, validates and serializes `garnet-decal-v1` (`.decal.json`)
+descriptors.
