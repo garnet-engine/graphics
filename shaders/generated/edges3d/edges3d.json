@@ -31,6 +31,33 @@
   "gl_blocks": {
     "edges": "garnet_block1"
   },
+  "hlsl": {
+    "shader_model": "5_1",
+    "entry_function": "main",
+    "registers": [
+      {
+        "name": "depthImage",
+        "kind": "srv",
+        "register": "t0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "depthImage",
+        "kind": "sampler",
+        "register": "s0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "edges",
+        "kind": "cbv",
+        "register": "b1",
+        "index": 1,
+        "space": 0
+      }
+    ]
+  },
   "blocks": [
     {
       "name": "EdgeUniforms",

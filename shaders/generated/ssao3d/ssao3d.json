@@ -41,6 +41,47 @@
   "gl_blocks": {
     "ssao": "garnet_block1"
   },
+  "hlsl": {
+    "shader_model": "5_1",
+    "entry_function": "main",
+    "registers": [
+      {
+        "name": "depthImage",
+        "kind": "srv",
+        "register": "t0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "depthImage",
+        "kind": "sampler",
+        "register": "s0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "ssao",
+        "kind": "cbv",
+        "register": "b1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "aoImage",
+        "kind": "srv",
+        "register": "t2",
+        "index": 2,
+        "space": 0
+      },
+      {
+        "name": "aoImage",
+        "kind": "sampler",
+        "register": "s2",
+        "index": 2,
+        "space": 0
+      }
+    ]
+  },
   "blocks": [
     {
       "name": "SsaoUniforms",

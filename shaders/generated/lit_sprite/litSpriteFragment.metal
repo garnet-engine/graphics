@@ -412,8 +412,7 @@ fragment litSpriteFragment_out litSpriteFragment(litSpriteFragment_in in [[stage
                             float2 _2148 = _1862.xy + (fast::clamp(_2127 + ((float2(cos(_2258), sin(_2258)) * sqrt((_2252 + 0.5) * 0.125)) * 5.5), float2(0.5), _2122 - float2(0.5)) / _2249);
                             float _2150 = _2148.y;
                             _2148.y = mix(_2150, 1.0 - _2150, draw.options.z);
-                            float4 _2155 = shadowImage.sample(shadowImageSmplr, _2148);
-                            float _2265 = dot(_2155.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                            float _2265 = dot(shadowImage.sample(shadowImageSmplr, _2148, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                             if (_2265 < (_2096.z - _1864))
                             {
                                 _2084 += _2265;
@@ -442,7 +441,7 @@ fragment litSpriteFragment_out litSpriteFragment(litSpriteFragment_in in [[stage
                             float2 _2205 = _1862.xy + (fast::clamp(_2127 + ((float2(cos(_2274), sin(_2274)) * sqrt((_2268 + 0.5) * 0.0625)) * _2187), float2(0.5), _2122 - float2(0.5)) / _2249);
                             float _2207 = _2205.y;
                             _2205.y = mix(_2207, 1.0 - _2207, draw.options.z);
-                            if ((_2182 - _1864) > dot(shadowImage.sample(shadowImageSmplr, _2205).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                            if ((_2182 - _1864) > dot(shadowImage.sample(shadowImageSmplr, _2205, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                             {
                                 _2084 = 1.0;
                             }
@@ -542,8 +541,7 @@ fragment litSpriteFragment_out litSpriteFragment(litSpriteFragment_in in [[stage
                                     float2 _2351 = _1902.xy + (fast::clamp(_2330 + ((float2(cos(_2461), sin(_2461)) * sqrt((_2455 + 0.5) * 0.125)) * 5.5), float2(0.5), _2325 - float2(0.5)) / _2452);
                                     float _2353 = _2351.y;
                                     _2351.y = mix(_2353, 1.0 - _2353, draw.options.z);
-                                    float4 _2358 = shadowImage.sample(shadowImageSmplr, _2351);
-                                    float _2468 = dot(_2358.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                                    float _2468 = dot(shadowImage.sample(shadowImageSmplr, _2351, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                                     if (_2468 < (_2299.z - _1904))
                                     {
                                         _2287 += _2468;
@@ -572,7 +570,7 @@ fragment litSpriteFragment_out litSpriteFragment(litSpriteFragment_in in [[stage
                                     float2 _2408 = _1902.xy + (fast::clamp(_2330 + ((float2(cos(_2477), sin(_2477)) * sqrt((_2471 + 0.5) * 0.0625)) * _2390), float2(0.5), _2325 - float2(0.5)) / _2452);
                                     float _2410 = _2408.y;
                                     _2408.y = mix(_2410, 1.0 - _2410, draw.options.z);
-                                    if ((_2385 - _1904) > dot(shadowImage.sample(shadowImageSmplr, _2408).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                    if ((_2385 - _1904) > dot(shadowImage.sample(shadowImageSmplr, _2408, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                     {
                                         _2287 = 1.0;
                                     }
@@ -663,8 +661,7 @@ fragment litSpriteFragment_out litSpriteFragment(litSpriteFragment_in in [[stage
                     }
                     float _2519 = float(_1675);
                     float _2525 = (_2519 * 2.3999631404876708984375) + _1691;
-                    float4 _1987 = shadowImage.sample(shadowImageSmplr, fast::clamp(_2485 + (((float2(cos(_2525), sin(_2525)) * sqrt((_2519 + 0.5) * 0.125)) * 6.5) * _1971), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)));
-                    float _2532 = dot(_1987.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                    float _2532 = dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2485 + (((float2(cos(_2525), sin(_2525)) * sqrt((_2519 + 0.5) * 0.125)) * 6.5) * _1971), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                     if (_2532 < (_1943.z - _1935))
                     {
                         _1677 += _2532;
@@ -690,7 +687,7 @@ fragment litSpriteFragment_out litSpriteFragment(litSpriteFragment_in in [[stage
                     }
                     float _2535 = float(_1675);
                     float _2541 = (_2535 * 2.3999631404876708984375) + _1691;
-                    if ((_2010 - _1935) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2485 + (((float2(cos(_2541), sin(_2541)) * sqrt((_2535 + 0.5) * 0.0625)) * _2019) * _1971), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375))).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                    if ((_2010 - _1935) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2485 + (((float2(cos(_2541), sin(_2541)) * sqrt((_2535 + 0.5) * 0.0625)) * _2019) * _1971), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                     {
                         _1677 = 1.0;
                     }

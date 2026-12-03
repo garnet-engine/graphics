@@ -728,7 +728,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
             {
                 _31 = _4217.xy;
             }
-            if ((_4217.z - draw.shadow.x) > dot(shadowImage.sample(shadowImageSmplr, _31).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+            if ((_4217.z - draw.shadow.x) > dot(shadowImage.sample(shadowImageSmplr, _31, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
             {
                 ambientOcclusion = 1.0 - draw.shadow.y;
             }
@@ -948,7 +948,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
                                 float2 _3987 = _3850.xy + (fast::clamp((_3889.xy * _3949) + float2(float(_3894), float(_3892)), float2(0.5), _3949 - float2(0.5)) / _3734);
                                 float _3989 = _3987.y;
                                 _3987.y = mix(_3989, 1.0 - _3989, draw.options.z);
-                                if ((_3889.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _3987).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((_3889.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _3987, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     _3896 = 1.0;
                                 }
@@ -1079,7 +1079,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
                                         float2 _4135 = _3879.xy + (fast::clamp((_4037.xy * _4097) + float2(float(_4042), float(_4040)), float2(0.5), _4097 - float2(0.5)) / _3734);
                                         float _4137 = _4135.y;
                                         _4135.y = mix(_4137, 1.0 - _4137, draw.options.z);
-                                        if ((_4037.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _4135).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                        if ((_4037.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _4135, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                         {
                                             _4044 = 1.0;
                                         }
@@ -1184,7 +1184,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
                                 {
                                     break;
                                 }
-                                if ((q.z - draw.shadow.x) > dot(shadowImage.sample(shadowImageSmplr, (_3632 + (float2(float(x), float(y)) * _2243))).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((q.z - draw.shadow.x) > dot(shadowImage.sample(shadowImageSmplr, (_3632 + (float2(float(x), float(y)) * _2243)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     ambientOcclusion = 1.0;
                                 }
@@ -1535,7 +1535,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
                                 float2 _5071 = _4934.xy + (fast::clamp((_4973.xy * _5033) + float2(float(_4978), float(_4976)), float2(0.5), _5033 - float2(0.5)) / _4818);
                                 float _5073 = _5071.y;
                                 _5071.y = mix(_5073, 1.0 - _5073, draw.options.z);
-                                if ((_4973.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _5071).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((_4973.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _5071, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     _4980 = 1.0;
                                 }
@@ -1661,7 +1661,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
                                         float2 _5219 = _4963.xy + (fast::clamp((_5121.xy * _5181) + float2(float(_5126), float(_5124)), float2(0.5), _5181 - float2(0.5)) / _4818);
                                         float _5221 = _5219.y;
                                         _5219.y = mix(_5221, 1.0 - _5221, draw.options.z);
-                                        if ((_5121.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _5219).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                        if ((_5121.z - draw.cascadeShadow.data[13].y) > dot(shadowImage.sample(shadowImageSmplr, _5219, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                         {
                                             _5128 = 1.0;
                                         }
@@ -1895,7 +1895,7 @@ fragment mesh3dFragment_out mesh3dFragment(mesh3dFragment_in in [[stage_in]], co
                                 float2 _4532 = draw.boundShadow.data[_2492].xy + (fast::clamp((_4420.xy * _4432) + float2(float(_4425), float(_4423)), float2(0.5), _4432 - float2(0.5)) / _4417);
                                 float _4534 = _4532.y;
                                 _4532.y = mix(_4534, 1.0 - _4534, draw.options.z);
-                                if ((_4420.z - draw.boundShadow.data[_2458].x) > dot(shadowImage.sample(shadowImageSmplr, _4532).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                if ((_4420.z - draw.boundShadow.data[_2458].x) > dot(shadowImage.sample(shadowImageSmplr, _4532, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                 {
                                     _4427 = 1.0;
                                 }

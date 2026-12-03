@@ -461,8 +461,7 @@ fragment foliageWindFragment_out foliageWindFragment(foliageWindFragment_in in [
                             float2 _2317 = _2031.xy + (fast::clamp(_2296 + ((float2(cos(_2427), sin(_2427)) * sqrt((_2421 + 0.5) * 0.125)) * 5.5), float2(0.5), _2291 - float2(0.5)) / _2418);
                             float _2319 = _2317.y;
                             _2317.y = mix(_2319, 1.0 - _2319, draw.options.z);
-                            float4 _2324 = shadowImage.sample(shadowImageSmplr, _2317);
-                            float _2434 = dot(_2324.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                            float _2434 = dot(shadowImage.sample(shadowImageSmplr, _2317, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                             if (_2434 < (_2265.z - _2033))
                             {
                                 _2253 += _2434;
@@ -491,7 +490,7 @@ fragment foliageWindFragment_out foliageWindFragment(foliageWindFragment_in in [
                             float2 _2374 = _2031.xy + (fast::clamp(_2296 + ((float2(cos(_2443), sin(_2443)) * sqrt((_2437 + 0.5) * 0.0625)) * _2356), float2(0.5), _2291 - float2(0.5)) / _2418);
                             float _2376 = _2374.y;
                             _2374.y = mix(_2376, 1.0 - _2376, draw.options.z);
-                            if ((_2351 - _2033) > dot(shadowImage.sample(shadowImageSmplr, _2374).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                            if ((_2351 - _2033) > dot(shadowImage.sample(shadowImageSmplr, _2374, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                             {
                                 _2253 = 1.0;
                             }
@@ -591,8 +590,7 @@ fragment foliageWindFragment_out foliageWindFragment(foliageWindFragment_in in [
                                     float2 _2520 = _2071.xy + (fast::clamp(_2499 + ((float2(cos(_2630), sin(_2630)) * sqrt((_2624 + 0.5) * 0.125)) * 5.5), float2(0.5), _2494 - float2(0.5)) / _2621);
                                     float _2522 = _2520.y;
                                     _2520.y = mix(_2522, 1.0 - _2522, draw.options.z);
-                                    float4 _2527 = shadowImage.sample(shadowImageSmplr, _2520);
-                                    float _2637 = dot(_2527.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                                    float _2637 = dot(shadowImage.sample(shadowImageSmplr, _2520, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                                     if (_2637 < (_2468.z - _2073))
                                     {
                                         _2456 += _2637;
@@ -621,7 +619,7 @@ fragment foliageWindFragment_out foliageWindFragment(foliageWindFragment_in in [
                                     float2 _2577 = _2071.xy + (fast::clamp(_2499 + ((float2(cos(_2646), sin(_2646)) * sqrt((_2640 + 0.5) * 0.0625)) * _2559), float2(0.5), _2494 - float2(0.5)) / _2621);
                                     float _2579 = _2577.y;
                                     _2577.y = mix(_2579, 1.0 - _2579, draw.options.z);
-                                    if ((_2554 - _2073) > dot(shadowImage.sample(shadowImageSmplr, _2577).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                                    if ((_2554 - _2073) > dot(shadowImage.sample(shadowImageSmplr, _2577, level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                                     {
                                         _2456 = 1.0;
                                     }
@@ -712,8 +710,7 @@ fragment foliageWindFragment_out foliageWindFragment(foliageWindFragment_in in [
                     }
                     float _2688 = float(_1844);
                     float _2694 = (_2688 * 2.3999631404876708984375) + _1860;
-                    float4 _2156 = shadowImage.sample(shadowImageSmplr, fast::clamp(_2654 + (((float2(cos(_2694), sin(_2694)) * sqrt((_2688 + 0.5) * 0.125)) * 6.5) * _2140), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)));
-                    float _2701 = dot(_2156.xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
+                    float _2701 = dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2654 + (((float2(cos(_2694), sin(_2694)) * sqrt((_2688 + 0.5) * 0.125)) * 6.5) * _2140), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05));
                     if (_2701 < (_2112.z - _2104))
                     {
                         _1846 += _2701;
@@ -739,7 +736,7 @@ fragment foliageWindFragment_out foliageWindFragment(foliageWindFragment_in in [
                     }
                     float _2704 = float(_1844);
                     float _2710 = (_2704 * 2.3999631404876708984375) + _1860;
-                    if ((_2179 - _2104) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2654 + (((float2(cos(_2710), sin(_2710)) * sqrt((_2704 + 0.5) * 0.0625)) * _2188) * _2140), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375))).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
+                    if ((_2179 - _2104) > dot(shadowImage.sample(shadowImageSmplr, fast::clamp(_2654 + (((float2(cos(_2710), sin(_2710)) * sqrt((_2704 + 0.5) * 0.0625)) * _2188) * _2140), float2(0.001000000047497451305389404296875), float2(0.999000012874603271484375)), level(0.0)).xyz, float3(1.0, 0.0039215688593685626983642578125, 1.5378700481960549950599670410156e-05)))
                     {
                         _1846 = 1.0;
                     }

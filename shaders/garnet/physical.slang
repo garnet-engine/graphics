@@ -130,7 +130,7 @@ public float boundVisibility(Sampler2D image, float3 world, float4x4 view, float
             float2 at = clamp(q.xy * size + float2(x, y), float2(0.5), size - 0.5);
             float2 uv = rect.xy + at / atlasSize;
             uv.y = lerp(uv.y, 1.0 - uv.y, flip);
-            float depth = unpackDepth(image.Sample(uv).rgb);
+            float depth = unpackDepth(image.SampleLevel(uv, 0.0).rgb);
             blocked += q.z - settings.x > depth ? 1.0 : 0.0;
         }
     }
@@ -151,7 +151,7 @@ float cascadeTile(Sampler2D image, float3 world, float4x4 view, float4 tileRect,
             float2 at = clamp(q.xy * size + float2(x, y), float2(0.5), size - 0.5);
             float2 uv = tileRect.xy + at / atlasSize;
             uv.y = lerp(uv.y, 1.0 - uv.y, flip);
-            float depth = unpackDepth(image.Sample(uv).rgb);
+            float depth = unpackDepth(image.SampleLevel(uv, 0.0).rgb);
             blocked += q.z - bias > depth ? 1.0 : 0.0;
         }
     }
