@@ -104,8 +104,9 @@ module Garnet::Graphics
   end
 
   class Environment3D
-    MAX_LIGHTS = 8
-    DEFAULT    = new(lights: [Light3D.directional(Garnet::Math::Vec3.new(-0.4_f32, 0.8_f32, 0.6_f32), intensity: 0.55_f32)])
+    UNIFORM_MAX_LIGHTS =   8
+    MAX_LIGHTS         = 256
+    DEFAULT            = new(lights: [Light3D.directional(Garnet::Math::Vec3.new(-0.4_f32, 0.8_f32, 0.6_f32), intensity: 0.55_f32)])
 
     getter ambient : Garnet::Color
     getter fog : Fog3D?
@@ -175,8 +176,10 @@ module Garnet::Graphics
     end
 
     def spot_uniforms : Array(Float32)
-      values = Array(Float32).new(MAX_LIGHTS * 4, 0_f32)
-      @lights.each_with_index do |light, index|
+      values = Array(Float32).new(UNIFORM_MAX_LIGHTS * 4, 0_f32)
+      limit = {@lights.size, UNIFORM_MAX_LIGHTS}.min
+      limit.times do |index|
+        light = @lights[index]
         if beam = light.beam
           start = index * 4
           values[start] = beam.x
@@ -192,10 +195,11 @@ module Garnet::Graphics
     def uniforms(eye : Garnet::Math::Vec3) : Array(Float32)
       fog = @fog
       coefficients = Array(Float32).new(92, 0_f32)
+      uniform_count = {@lights.size, UNIFORM_MAX_LIGHTS}.min
       coefficients[0] = ambient.red
       coefficients[1] = ambient.green
       coefficients[2] = ambient.blue
-      coefficients[3] = @lights.size.to_f32
+      coefficients[3] = uniform_count.to_f32
       if fog
         coefficients[4] = fog.color.red
         coefficients[5] = fog.color.green
@@ -209,7 +213,8 @@ module Garnet::Graphics
       coefficients[8] = eye.x
       coefficients[9] = eye.y
       coefficients[10] = eye.z
-      @lights.each_with_index do |light, i|
+      uniform_count.times do |i|
+        light = @lights[i]
         base = 16 + i * 8
         coefficients[base] = light.vector.x
         coefficients[base + 1] = light.vector.y

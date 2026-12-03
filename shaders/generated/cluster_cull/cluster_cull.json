@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "program": "cluster_cull",
+  "source": "cluster_cull.slang",
+  "slang": "2026.21",
+  "entries": [
+    {
+      "name": "clusterCullMain",
+      "stage": "compute"
+    }
+  ],
+  "resources": [
+    {
+      "name": "params",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 0,
+      "block": "ClusterCullParams"
+    },
+    {
+      "name": "lights",
+      "kind": "storage_buffer",
+      "set": 0,
+      "binding": 1
+    },
+    {
+      "name": "clusterGrid",
+      "kind": "rw_storage_buffer",
+      "set": 0,
+      "binding": 2
+    },
+    {
+      "name": "clusterLightIndices",
+      "kind": "rw_storage_buffer",
+      "set": 0,
+      "binding": 3
+    }
+  ],
+  "gl_blocks": {
+    "params": "garnet_block0"
+  },
+  "hlsl": {
+    "shader_model": "5_1",
+    "entry_function": "main",
+    "registers": [
+      {
+        "name": "params",
+        "kind": "cbv",
+        "register": "b0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "lights",
+        "kind": "srv",
+        "register": "t1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "clusterGrid",
+        "kind": "uav",
+        "register": "u2",
+        "index": 2,
+        "space": 0
+      },
+      {
+        "name": "clusterLightIndices",
+        "kind": "uav",
+        "register": "u3",
+        "index": 3,
+        "space": 0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "name": "ClusterCullParams",
+      "size": 96,
+      "fields": [
+        {
+          "name": "inverseProjection",
+          "type": "float4x4",
+          "offset": 0,
+          "size": 64
+        },
+        {
+          "name": "gridDimensions",
+          "type": "uint4",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "depthParams",
+          "type": "float4",
+          "offset": 80,
+          "size": 16
+        }
+      ]
+    }
+  ]
+}
