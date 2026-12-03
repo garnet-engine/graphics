@@ -95,33 +95,39 @@ module Garnet::Graphics
   # GLOW = Graphics::Fragment3D.new(Shaders::Glow::GLOW_FRAGMENT, Shaders::Glow::GlowParameters)
   # ```
   #
-  # *metal*, *metal_ios*, *glsl* and *essl* replace one backend's generated
-  # source by hand-written code, for language-specific features. A
+  # *metal*, *metal_ios*, *glsl*, *essl* and *hlsl* replace one backend's
+  # generated source by hand-written code, for language-specific features. A
   # replacement keeps the generated interface: the same entry point name
-  # (`metal_function` for Metal), varyings, bindings and blocks; start from
-  # the generated file.
+  # (`metal_function` for Metal, `main` for HLSL), varyings, bindings and
+  # blocks; start from the generated file. HLSL must also keep the generated
+  # input signature, which declares every varying so Direct3D links it to
+  # `mesh3dVertex`.
   class Fragment3D
     # The entry point name, which Vulkan pipelines select in `#spirv`.
     getter name : String
     getter metal : String, metal_ios : String, metal_function : String
     getter glsl : String, essl : String
+    # HLSL shader model 5.1 for Direct3D 12, empty for modules generated
+    # before HLSL output existed (rebuild them with `garnet shaders build`).
+    getter hlsl : String
     # Bytes of the parameter block at binding 9, or 0 without one.
     getter parameter_size : Int32
     getter parameter_fields : Array(ShaderField)
     @spirv : Bytes
 
     def self.new(entry, parameters : P.class, *, metal : String? = nil, metal_ios : String? = nil,
-                 glsl : String? = nil, essl : String? = nil) forall P
+                 glsl : String? = nil, essl : String? = nil, hlsl : String? = nil) forall P
       fields = P::FIELDS.map { |field| ShaderField.new(field.name, field.type, field.offset, field.count, field.attributes) }
-      new(entry, P::SIZE, fields, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl)
+      new(entry, P::SIZE, fields, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl)
     end
 
-    def self.new(entry, *, metal : String? = nil, metal_ios : String? = nil, glsl : String? = nil, essl : String? = nil)
-      new(entry, 0, [] of ShaderField, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl)
+    def self.new(entry, *, metal : String? = nil, metal_ios : String? = nil, glsl : String? = nil, essl : String? = nil,
+                 hlsl : String? = nil)
+      new(entry, 0, [] of ShaderField, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl)
     end
 
     protected def initialize(entry, @parameter_size : Int32, @parameter_fields : Array(ShaderField), *,
-                             metal : String?, metal_ios : String?, glsl : String?, essl : String?)
+                             metal : String?, metal_ios : String?, glsl : String?, essl : String?, hlsl : String?)
       raise ArgumentError.new("#{entry.name} is a #{entry.stage} entry point, not a fragment one") unless entry.stage == :fragment
       spirv = entry.spirv
       if spirv.size < 20 || spirv.size % 4 != 0 || IO::ByteFormat::LittleEndian.decode(UInt32, spirv) != 0x07230203_u32
@@ -135,6 +141,7 @@ module Garnet::Graphics
       @metal_function = entry.metal_function
       @glsl = glsl || entry.glsl
       @essl = essl || entry.essl
+      @hlsl = hlsl || (entry.responds_to?(:hlsl) ? entry.hlsl : "")
     end
 
     def spirv : Bytes

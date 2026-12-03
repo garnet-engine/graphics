@@ -51,6 +51,61 @@
   "gl_blocks": {
     "draw": "garnet_block2"
   },
+  "hlsl": {
+    "shader_model": "5_1",
+    "entry_function": "main",
+    "registers": [
+      {
+        "name": "image",
+        "kind": "srv",
+        "register": "t0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "image",
+        "kind": "sampler",
+        "register": "s0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "maskImage",
+        "kind": "srv",
+        "register": "t1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "maskImage",
+        "kind": "sampler",
+        "register": "s1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "draw",
+        "kind": "cbv",
+        "register": "b2",
+        "index": 2,
+        "space": 0
+      },
+      {
+        "name": "vertexTint",
+        "kind": "srv",
+        "register": "t3",
+        "index": 3,
+        "space": 0
+      },
+      {
+        "name": "vertexTint",
+        "kind": "sampler",
+        "register": "s3",
+        "index": 3,
+        "space": 0
+      }
+    ]
+  },
   "blocks": [
     {
       "name": "Draw2D",

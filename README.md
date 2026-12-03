@@ -599,8 +599,9 @@ and the `Materials3D` programs (`stylized_lit.slang`, `lit_sprite.slang`,
 `fire_particle.slang`, `light_shaft.slang`) and the screen-space edge-line
 and ambient-occlusion passes (`edges3d.slang`, `ssao3d.slang`) are written in
 Slang on the modules in [shaders/garnet](shaders/garnet). `garnet shaders build graphics/shaders`
-compiles them for Vulkan (SPIR-V), Metal (macOS and iOS) and OpenGL/GLES
-(GLSL 330, ESSL 300) into [shaders/generated](shaders/generated), and
+compiles them for Vulkan (SPIR-V), Metal (macOS and iOS), OpenGL/GLES
+(GLSL 330, ESSL 300) and Direct3D 12 (HLSL shader model 5.1) into
+[shaders/generated](shaders/generated), and
 regenerates the modules in [src/garnet-graphics/shaders](src/garnet-graphics/shaders).
 `Graphics::Shaders::Mesh3D::Draw3D` is the typed std140 packer for the
 per-draw block, which `Mesh3DUniforms` fills for every renderer;
@@ -609,7 +610,11 @@ tint, image and mask flags, clip conventions and paint parameters);
 `Edges3D#uniforms` and `SSAO3D#uniforms` pack the screen passes' blocks. The outputs
 are committed, so building Garnet needs no shader compiler. Run the command
 after editing a `.slang` file, and `garnet shaders build graphics/shaders --check`
-to confirm the committed outputs are current. See the
+to confirm the committed outputs are current. On Windows,
+`crystal run scripts/check_hlsl.cr` compiles every HLSL entry point with the
+Windows SDK's `fxc.exe` (`vs_5_1`/`ps_5_1`) and checks that each fragment
+stage links by register with its vertex stage (its program's own, or
+`mesh3dVertex` for the `Materials3D` programs); CI runs it. See the
 [shader compiler](../shader-compiler/README.md) for the translation rules and
 checks.
 

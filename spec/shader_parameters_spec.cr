@@ -77,6 +77,10 @@ describe G::ShaderParameters do
   end
 end
 
+# The entry record of a module generated before HLSL output existed.
+private record LegacyEntry, name : String, stage : Symbol, spirv : Bytes, metal : String, metal_ios : String,
+  metal_function : String, glsl : String, essl : String
+
 describe G::Fragment3D do
   it "carries every backend's code and the parameter fields of a generated program" do
     program = G::Materials3D::STYLIZED_LIT_PROGRAM
@@ -84,17 +88,24 @@ describe G::Fragment3D do
     program.name.should eq("stylizedLitFragment")
     program.spirv.should eq(entry.spirv)
     program.metal_function.should eq(entry.metal_function)
-    {program.metal, program.metal_ios, program.glsl, program.essl}.should eq({entry.metal, entry.metal_ios, entry.glsl, entry.essl})
+    {program.metal, program.metal_ios, program.glsl, program.essl, program.hlsl}.should eq({entry.metal, entry.metal_ios, entry.glsl, entry.essl, entry.hlsl})
     program.parameter_size.should eq(16)
     program.parameter_fields.map(&.name).should eq(%w[waterY wetLine specularStrength worldVariation])
     field(program, "worldVariation").attributes["Range"].should eq([0.0, 1.0])
     program.parameter_field?("missing").should be_nil
   end
 
+  it "leaves HLSL empty for modules generated before HLSL output" do
+    entry = StylizedLit::STYLIZED_LIT_FRAGMENT
+    legacy = LegacyEntry.new(entry.name, entry.stage, entry.spirv, entry.metal, entry.metal_ios, entry.metal_function, entry.glsl, entry.essl)
+    G::Fragment3D.new(legacy).hlsl.should eq("")
+  end
+
   it "replaces one backend's code by hand and rejects vertex entry points" do
     program = G::Fragment3D.new(StylizedLit::STYLIZED_LIT_FRAGMENT, StylizedLit::StylizedLitParameters, metal: "custom")
     program.metal.should eq("custom")
     program.glsl.should eq(StylizedLit::STYLIZED_LIT_FRAGMENT.glsl)
+    G::Fragment3D.new(StylizedLit::STYLIZED_LIT_FRAGMENT, StylizedLit::StylizedLitParameters, hlsl: "custom").hlsl.should eq("custom")
     G::Fragment3D.new(Mesh3D::MESH3D_FRAGMENT).default_parameters.should be_nil
     expect_raises(ArgumentError, /mesh3dVertex is a vertex entry point, not a fragment one/) { G::Fragment3D.new(Mesh3D::MESH3D_VERTEX) }
   end
