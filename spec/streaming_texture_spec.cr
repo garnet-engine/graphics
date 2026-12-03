@@ -41,12 +41,16 @@ module GraphicsStreamingSpec
       uploads = Atomic(Int32).new(0)
       reader = Thread.new do
         seen = 0_u64
-        until done.get
+        # The writer may finish before this thread first runs (thread start
+        # is slow on Windows), so read once more after it is done.
+        loop do
+          finished = done.get
           seen = stream.upload_since(seen) do |pixels|
             first = pixels[0]
             torn.add(1) unless pixels.all?(first)
             uploads.add(1)
           end
+          break if finished
           Thread.yield
         end
       end
