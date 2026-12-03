@@ -35,8 +35,8 @@ describe G::Mesh3D do
     mesh.uv_set(2).should be(uv2)
     mesh.uv_set(3).should be_nil
     mesh.uv_set(-1).should be_nil
-    # Extra sets are not uploaded, so they don't count toward upload bytes.
-    mesh.upload_bytes.should eq((9 + 3 + 6) * 4)
+    # Renderers upload extra sets as vertex streams, so they count.
+    mesh.upload_bytes.should eq((9 + 3 + 6 * 3) * 4)
   end
 
   it "validates extra UV sets" do
@@ -70,5 +70,26 @@ describe G::Mesh3D do
     moved.uv_set(1).should be(uv1)
     flipped = floats([0_f32, 0_f32, -1_f32] * 3)
     mesh.with_positions(mesh.positions, flipped).normals.should be(flipped)
+  end
+end
+
+describe G::Material3D do
+  it "picks the UV set of the base texture and of each physical map" do
+    white = G::Texture.new(G::Image.new(1, 1, Bytes[255, 255, 255, 255], color_space: G::ColorSpace::Linear))
+    G::Material3D.new.uv_set.should eq(0)
+    material = G::Material3D.new(texture: white, uv_set: 2,
+      physical: G::PhysicalMaterial3D.new(occlusion_map: G::MaterialMap3D.new(white, uv_set: 1),
+        emissive_map: G::MaterialMap3D.new(white, G::Sampler3D.trilinear, uv_set: 3)))
+    material.uv_set.should eq(2)
+    material.physical_uv_sets.should eq(StaticArray[0_f32, 0_f32, 1_f32, 3_f32])
+    material.with_texture(white).uv_set.should eq(2)
+    material.with_program(nil).uv_set.should eq(2)
+    G::MaterialMap3D.new(white).uv_set.should eq(0)
+    G::Material3D.new.physical_uv_sets.should eq(StaticArray[0_f32, 0_f32, 0_f32, 0_f32])
+  end
+
+  it "rejects UV sets a mesh can't carry" do
+    expect_raises(ArgumentError, "UV set in 0...4, not 4") { G::Material3D.new(uv_set: 4) }
+    expect_raises(ArgumentError, "UV set in 0...4, not -1") { G::MaterialMap3D.new(G::Drawing.white, uv_set: -1) }
   end
 end

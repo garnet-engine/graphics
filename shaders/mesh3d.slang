@@ -48,10 +48,9 @@ float4 debugViewColor(int view, float3 albedo, float3 normal, float3 worldPositi
 float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float3 worldPosition = input.worldPosition;
     float3 worldNormal = input.worldNormal;
-    float2 texcoord = input.texcoord;
     float4 fragCoord = input.position;
     if (dot(draw.clipPlane.xyz, worldPosition) + draw.clipPlane.w < 0.0) discard;
-    float4 texel = base.Sample(garnetBaseUV(texcoord));
+    float4 texel = base.Sample(garnetBaseUV(uvSet(input, draw.material.w)));
     float alpha = draw.tint.a * texel.a * input.vertexColor.a;
     if (draw.material.x == 1.0 && alpha < draw.material.y) discard;
     if (draw.shadow.z == 2.0) return float4(draw.tint.rgb, 1.0);
@@ -81,19 +80,20 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float roughness = draw.physical.z;
     float ambientOcclusion = 1.0;
     if (draw.mapFlags.x != 0.0) {
-        float3 factors = metallicRoughnessMap.Sample(orientedUV(texcoord, draw.mapFlags.x)).rgb;
+        float3 factors = metallicRoughnessMap.Sample(orientedUV(uvSet(input, draw.uvSets.x), draw.mapFlags.x)).rgb;
         roughness *= factors.g;
         metallic *= factors.b;
     }
     if (draw.mapFlags.y != 0.0) {
-        float3 encoded = normalMap.Sample(orientedUV(texcoord, draw.mapFlags.y)).rgb;
+        float2 normalUV = uvSet(input, draw.uvSets.y);
+        float3 encoded = normalMap.Sample(orientedUV(normalUV, draw.mapFlags.y)).rgb;
         normal = mappedNormal(normal, ddx(worldPosition), ddyUp(worldPosition),
-                              ddx(texcoord), ddyUp(texcoord), encoded, draw.physical.w);
+                              ddx(normalUV), ddyUp(normalUV), encoded, draw.physical.w);
     }
     if (draw.mapFlags.z != 0.0)
-        ambientOcclusion = lerp(1.0, occlusionMap.Sample(orientedUV(texcoord, draw.mapFlags.z)).r, draw.emission.w);
+        ambientOcclusion = lerp(1.0, occlusionMap.Sample(orientedUV(uvSet(input, draw.uvSets.z), draw.mapFlags.z)).r, draw.emission.w);
     if (draw.mapFlags.w != 0.0)
-        mappedEmission *= emissiveMap.Sample(orientedUV(texcoord, draw.mapFlags.w)).rgb;
+        mappedEmission *= emissiveMap.Sample(orientedUV(uvSet(input, draw.uvSets.w), draw.mapFlags.w)).rgb;
     float3 albedo = texel.rgb * draw.tint.rgb * input.vertexColor.rgb;
     int debugView = int(draw.options.w + 0.5);
     if (debugView != 0) return debugViewColor(debugView, albedo, normal, worldPosition, alpha);

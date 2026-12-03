@@ -8,6 +8,9 @@
 //   0 base texture, 1 shadow atlas, 2 Draw3D, 3-6 physical maps,
 //   7 specular environment, 8 opaque scene depth, 9 material parameters.
 //
+// Vertex inputs: 0 position, 1 UV set 0, 2 normal, 3 joint indices, 4 joint
+// weights, 5 colour, 6-8 UV sets 1-3.
+//
 // Screen-space conventions are the same on every backend: `ddyUp` is the
 // derivative toward the top of the rendered image, and every texture that a
 // renderer stores with its rows bottom-up says so in `Draw3D.options` or
@@ -27,8 +30,9 @@ public struct Draw3D {
     public float4x4 models[32];
     public float4 tint;
     // x = alpha mode (0 opaque, 1 cutout, 2 blend, 3 additive), y = cutoff, z = unlit.
+    // w = the UV set (0-3) the base texture samples.
     public float4 material;
-    // x = has UV, y = has normal, z = premultiplied base texture, w = skinned.
+    // x = UV sets the mesh uploaded (0-4), y = has normal, z = premultiplied base texture, w = skinned.
     public float4 attributes;
     public float4 uvU;
     public float4 uvV;
@@ -58,6 +62,10 @@ public struct Draw3D {
     public float4 cascadeShadow[15];
     // [0] = (time, wind.x, wind.z, wind strength), [1] = (interactor.xyz, radius).
     public float4 sceneEnv[2];
+    // The UV set (0-3) each physical map samples: x = metallic-roughness,
+    // y = normal, z = occlusion, w = emissive. Appended last so programs
+    // generated against the earlier block keep their offsets.
+    public float4 uvSets;
 };
 
 [[vk::binding(0, 0)]] public Sampler2D base;
@@ -77,6 +85,10 @@ public struct VertexInput {
     [[vk::location(3)]] public float4 jointIndices : BLENDINDICES;
     [[vk::location(4)]] public float4 jointWeights : BLENDWEIGHT;
     [[vk::location(5)]] public float4 color : COLOR;
+    // UV sets 1-3 (`Mesh3D#extra_uvs`); zeros when the mesh lacks them.
+    [[vk::location(6)]] public float2 uv1 : TEXCOORD1;
+    [[vk::location(7)]] public float2 uv2 : TEXCOORD2;
+    [[vk::location(8)]] public float2 uv3 : TEXCOORD3;
 };
 
 public struct Varyings {
@@ -88,7 +100,20 @@ public struct Varyings {
     // The vertex position in the mesh's own space, before skinning and the
     // model transform, for patterns that stay fixed to an object.
     [[vk::location(4)]] public float3 objectPosition : OBJECTPOSITION;
+    // UV sets 1-3, or `texcoord` (set 0) where the mesh lacks that set.
+    // Appended last so fragment programs generated without them still link.
+    [[vk::location(5)]] public float2 texcoord1 : TEXCOORD1;
+    [[vk::location(6)]] public float2 texcoord2 : TEXCOORD2;
+    [[vk::location(7)]] public float2 texcoord3 : TEXCOORD3;
 };
+
+// UV set *set* (0-3) of a fragment; see `Draw3D.material.w` and `Draw3D.uvSets`.
+public float2 uvSet(Varyings input, float set) {
+    if (set > 2.5) return input.texcoord3;
+    if (set > 1.5) return input.texcoord2;
+    if (set > 0.5) return input.texcoord1;
+    return input.texcoord;
+}
 
 public float2 textureExtent(Sampler2D image) {
     uint width, height;
@@ -157,6 +182,9 @@ public Varyings meshVertex(VertexInput input, uint instance) {
         ? signOf(dot(b0, cross(b1, b2))) * mul(cofactor, input.normal)
         : float3(0.0);
     output.texcoord = draw.attributes.x > 0.0 ? input.uv : float2(0.0);
+    output.texcoord1 = draw.attributes.x > 1.5 ? input.uv1 : output.texcoord;
+    output.texcoord2 = draw.attributes.x > 2.5 ? input.uv2 : output.texcoord;
+    output.texcoord3 = draw.attributes.x > 3.5 ? input.uv3 : output.texcoord;
     output.vertexColor = draw.options.x > 0.0 ? input.color : float4(1.0);
     output.objectPosition = input.position;
     float4 clip = mul(draw.viewProjection, float4(output.worldPosition, 1.0));

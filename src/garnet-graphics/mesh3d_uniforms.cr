@@ -40,8 +40,10 @@ module Garnet::Graphics
     # 0 absent, 1 stored top-down, -1 stored bottom-up. *outline* is the
     # width in target pixels, one pixel in NDC (x, y) and the thinning
     # distance; *scene_depth_params* is 1 / target size, the soft depth
-    # distance and the NDC y sign of window coordinates.
-    def draw(batch : DrawBatch3D, *, uvs : Bool, normals : Bool, colors : Bool, premultiplied : Bool,
+    # distance and the NDC y sign of window coordinates. *uv_sets* is how
+    # many UV sets the renderer bound (vertex inputs 1 and 6-8); by default
+    # one when *uvs*, otherwise none.
+    def draw(batch : DrawBatch3D, *, uvs : Bool, uv_sets : Int32? = nil, normals : Bool, colors : Bool, premultiplied : Bool,
              base_bottom_up : Bool, map_flags : Indexable(Float32), outline : Indexable(Float32),
              scene_depth_params : Indexable(Float32)) : Bytes
       draw = batch.draw
@@ -49,9 +51,11 @@ module Garnet::Graphics
       batch.each_transform { |matrix, index| block.set_models(index, matrix) }
       tint = material.tint
       block.tint = StaticArray[tint.red, tint.green, tint.blue, tint.alpha]
-      block.material = StaticArray[material.alpha.value.to_f32, material.cutoff, material.unlit? ? 1_f32 : 0_f32, 0_f32]
+      block.material = StaticArray[material.alpha.value.to_f32, material.cutoff, material.unlit? ? 1_f32 : 0_f32, material.uv_set.to_f32]
       skin = draw.skin
-      block.attributes = StaticArray[flag(uvs), flag(normals), flag(premultiplied), flag(!skin.nil?)]
+      sets = uv_sets || (uvs ? 1 : 0)
+      raise ArgumentError.new("Expected 0 to #{Mesh3D::MAX_UV_SETS} UV sets, not #{sets}") unless 0 <= sets <= Mesh3D::MAX_UV_SETS
+      block.attributes = StaticArray[sets.to_f32, flag(normals), flag(premultiplied), flag(!skin.nil?)]
       uv = material.uv_transform
       block.uv_u = StaticArray[uv[0], uv[1], uv[2], uv[3]]
       block.uv_v = StaticArray[uv[4], uv[5], uv[6], uv[7]]
@@ -60,6 +64,7 @@ module Garnet::Graphics
       block.physical = StaticArray[physical[0], physical[1], physical[2], physical[3]]
       block.emission = StaticArray[physical[4], physical[5], physical[6], physical[7]]
       block.map_flags = map_flags
+      block.uv_sets = material.physical_uv_sets
       block.outline = outline
       block.scene_depth_params = scene_depth_params
       skin.try &.each_matrix { |matrix, index| block.set_joints(index, matrix) }

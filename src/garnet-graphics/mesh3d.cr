@@ -164,7 +164,18 @@ module Garnet::Graphics
     end
   end
 
-  record MaterialMap3D, texture : Texture, sampler : Sampler3D = Sampler3D.new
+  # A texture a `PhysicalMaterial3D` samples, with its sampler and the mesh
+  # UV set (0-3, see `Mesh3D#uv_set`) it reads. A lightmap-style occlusion
+  # map uses `uv_set: 1`; a mesh without that set falls back to set 0.
+  struct MaterialMap3D
+    getter texture : Texture
+    getter sampler : Sampler3D
+    getter uv_set : Int32
+
+    def initialize(@texture, @sampler = Sampler3D.new, *, @uv_set = 0)
+      Material3D.check_uv_set(uv_set)
+    end
+  end
 
   struct PhysicalMaterial3D
     getter metallic : Float32, roughness : Float32, emission : Garnet::Color
@@ -238,6 +249,9 @@ module Garnet::Graphics
     getter? depth_write : Bool
     # Whether `Renderer` automatically injects the frame's planar reflection texture into this material's base texture.
     getter? receives_planar_reflection : Bool
+    # The mesh UV set (0-3, see `Mesh3D#uv_set`) the base texture samples.
+    # A mesh without that set falls back to set 0.
+    getter uv_set : Int32
 
     def initialize(@tint = Garnet::Color::WHITE, @texture = nil, @sampler = Sampler3D.new,
                    @alpha = Alpha3D::Opaque, cutoff : Number = 0.5_f32, @unlit = false, @double_sided = true,
@@ -245,7 +259,8 @@ module Garnet::Graphics
                    @casts_shadow = true, @physical = nil, outline_pixels : Number = 0_f32,
                    outline_distance : Number = 0_f32, soft_depth : Number = 0_f32,
                    reads_scene_depth : Bool = false, depth_write : Bool? = nil,
-                   @receives_planar_reflection = false)
+                   @receives_planar_reflection = false, @uv_set = 0)
+      Material3D.check_uv_set(uv_set)
       cutoff = cutoff.to_f32
       @cutoff = cutoff
       @outline_pixels = outline_pixels.to_f32
@@ -273,6 +288,20 @@ module Garnet::Graphics
       end
     end
 
+    # :nodoc:
+    def self.check_uv_set(set : Int32) : Nil
+      unless 0 <= set < Mesh3D::MAX_UV_SETS
+        raise ArgumentError.new("Expected a UV set in 0...#{Mesh3D::MAX_UV_SETS}, not #{set}")
+      end
+    end
+
+    # The UV set each physical map samples (metallic-roughness, normal,
+    # occlusion, emissive); 0 for absent maps.
+    def physical_uv_sets : StaticArray(Float32, 4)
+      maps = physical_maps
+      StaticArray(Float32, 4).new { |index| (maps[index].try(&.uv_set) || 0).to_f32 }
+    end
+
     private def check_parameters : Nil
       size = program.try(&.parameter_size) || 0
       if values = parameters
@@ -287,7 +316,7 @@ module Garnet::Graphics
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, program: program, parameters: parameters,
         casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
-        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?)
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set)
     end
 
     # This material drawn by fragment *program* with *parameters* (its defaults when nil).
@@ -295,7 +324,7 @@ module Garnet::Graphics
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
-        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?)
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set)
     end
 
     # True when the vertex stage draws this material as a screen-space outline shell.
@@ -490,8 +519,10 @@ module Garnet::Graphics
     getter colors : Stream(Float32)?
     # UV sets after the first (`TEXCOORD_1` onward), for lightmaps, detail
     # masks and painted second layouts. `uv_set(0)` is `uvs`; `uv_set(n)` is
-    # `extra_uvs[n - 1]`. Renderers don't upload these yet: they are CPU-side
-    # data for tools, bakers and custom pipelines.
+    # `extra_uvs[n - 1]`. Renderers upload them as extra vertex streams only
+    # for meshes that have them; `Material3D#uv_set` and
+    # `MaterialMap3D#uv_set` pick the set each texture samples, and custom
+    # fragment programs read them as `texcoord1`-`texcoord3`.
     getter extra_uvs : Array(Stream(Float32))
     getter bounds : Garnet::Math::Bounds3D
 
@@ -558,7 +589,8 @@ module Garnet::Graphics
     end
 
     def upload_bytes : Int64
-      (positions.size.to_i64 + indices.size + (uvs.try(&.size) || 0) + (normals.try(&.size) || 0) + (colors.try(&.size) || 0)) * 4
+      (positions.size.to_i64 + indices.size + (uvs.try(&.size) || 0) + (normals.try(&.size) || 0) + (colors.try(&.size) || 0) +
+        extra_uvs.sum(0_i64, &.size)) * 4
     end
   end
 

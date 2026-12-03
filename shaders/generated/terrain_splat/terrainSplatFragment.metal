@@ -69,6 +69,7 @@ struct Draw3D_std140
     float4 sceneDepthParams;
     _Array_std140_vector_float_4_15 cascadeShadow;
     _Array_std140_vector_float_4_2 sceneEnv;
+    float4 uvSets;
 };
 
 struct TerrainSplatParameters_std140
