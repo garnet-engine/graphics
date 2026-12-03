@@ -54,6 +54,56 @@ describe "3D outline shells" do
   end
 end
 
+describe G::DebugView3D do
+  it "drops the frame's extra passes and outline shells outside the lit view" do
+    target = G::RenderTarget.new(4, 4)
+    shell = G::Material3D.new(outline_pixels: 2, double_sided: false)
+    edges = G::Edges3D.new
+    ssao = G::SSAO3D.new
+    outline = G::Outline3D.new(Garnet::Color::WHITE)
+    reflection = G::Frame3D::PlanarReflection.new(G::ClipPlane3D.above_y(0))
+    frame = G::Frame3D.new([G::Draw3D.new(G::Mesh3D::PLANE, at(0), material: shell, highlighted: true)],
+      Garnet::Math::Mat4.identity, target, edges: edges, ssao: ssao, outline: outline)
+    frame.planar_reflection = reflection
+    frame.debug_view.lit?.should be_true
+    {frame.edges, frame.ssao, frame.outline, frame.planar_reflection}.should eq({edges, ssao, outline, reflection})
+    frame.outline_pixels(shell).should eq(2_f32)
+    frame.outline_mask.should_not be_nil
+    frame.debug_view = G::DebugView3D::Wireframe
+    {frame.edges, frame.ssao, frame.outline, frame.planar_reflection}.should eq({nil, nil, nil, nil})
+    frame.outline_pixels(shell).should eq(0_f32)
+    frame.outline_mask.should be_nil
+    frame.with_reflection_texture(G::Drawing.white).debug_view.should eq(G::DebugView3D::Wireframe)
+    frame.debug_view = G::DebugView3D::Lit
+    frame.edges.should eq(edges)
+  end
+
+  it "needs a color frame" do
+    target = G::RenderTarget.new(4, 4)
+    expect_raises(ArgumentError, /color frame/) do
+      G::Frame3D.new([] of G::Draw3D, Garnet::Math::Mat4.identity, target, output: G::Output3D::Depth,
+        debug_view: G::DebugView3D::Albedo)
+    end
+    depth = G::Frame3D.new([] of G::Draw3D, Garnet::Math::Mat4.identity, target, output: G::Output3D::Depth)
+    expect_raises(ArgumentError, /color frame/) { depth.debug_view = G::DebugView3D::Depth }
+  end
+end
+
+describe G::GPUTimings do
+  it "keeps the latest resolved frame's passes" do
+    timings = G::GPUTimings.new
+    timings.enabled?.should be_false
+    timings.latest.should be_empty
+    timings.publish([G::GPUPassTiming.new("shadow", 0.5), G::GPUPassTiming.new("scene", 1.25)])
+    timings.publish([G::GPUPassTiming.new("scene", 2.0)])
+    timings.latest.map(&.name).should eq(["scene"])
+    timings.frames.should eq(2)
+    timings.total_milliseconds.should eq(2.0)
+    timings.clear
+    timings.latest.should be_empty
+  end
+end
+
 describe G::Edges3D do
   it "validates its settings, scales its radii and needs a color frame" do
     edges = G::Edges3D.new(contour_pixels: 2, crease_pixels: 1, crease_angle: 60, distance: 40)

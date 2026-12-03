@@ -161,6 +161,22 @@ float cascadeTile(Sampler2D image, float3 world, float4x4 view, float4 tileRect,
 // Samples a 2- or 3-cascade directional shadow strip with smooth cascade blending.
 // `splits` = (s0, s1, s2, blendWidth), `meta` = (count, bias, strength, filtered),
 // `rect` = atlas sub-rect of the strip.
+// The first cascade (0 to 2) whose light-space box holds *world*, or -1
+// when there are fewer than two cascades or none covers it; cascades are
+// tested in the same order `cascadeVisibility` picks them.
+public int cascadeIndex(float3 world, float4x4 v0, float4x4 v1, float4x4 v2, float4 meta) {
+    int count = int(meta.x);
+    if (count < 2) return -1;
+    for (int i = 0; i < 3; i++) {
+        if (i >= count) break;
+        float4x4 vp = i == 0 ? v0 : (i == 1 ? v1 : v2);
+        float4 clip = mul(vp, float4(world, 1.0));
+        float3 q = clip.xyz / clip.w;
+        if (clip.w > 0.0 && abs(q.x) <= 1.0 && abs(q.y) <= 1.0 && q.z >= 0.0 && q.z <= 1.0) return i;
+    }
+    return -1;
+}
+
 public float cascadeVisibility(Sampler2D image, float3 world,
                                float4x4 v0, float4x4 v1, float4x4 v2,
                                float4 splits, float4 meta, float4 rect,

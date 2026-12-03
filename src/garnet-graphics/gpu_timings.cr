@@ -1,0 +1,49 @@
+module Garnet::Graphics
+  # How long one render pass took on the GPU.
+  record GPUPassTiming, name : String, milliseconds : Float64
+
+  # Per-pass GPU timings that a renderer measures with timestamp queries
+  # (Metal counter sample buffers, Vulkan timestamp queries). A renderer that
+  # can measure them returns one from `DrawingRenderer#gpu_timings`; the rest
+  # return `nil`, which callers show as unavailable.
+  #
+  # Measuring is off until `#enabled=` turns it on. Timestamps resolve a few
+  # frames after their passes run, so `#latest` holds the most recent frame
+  # whose results are back, not the frame just submitted. Renderers name
+  # passes after what they draw, using these names where they apply:
+  # `shadow`, `reflection`, `scene`, `ssao`, `edges`, `outline`, `effects`
+  # and `2d`. A pass that runs several times in one frame is reported once
+  # per run.
+  class GPUTimings
+    # Whether the renderer measures its passes.
+    property? enabled = false
+    # The passes of the most recently resolved frame, in submission order.
+    getter latest = [] of GPUPassTiming
+    # How many frames have resolved since measuring started.
+    getter frames = 0_u64
+
+    # Replaces `#latest` with one resolved frame's *passes*. Renderers call this.
+    def publish(passes : Array(GPUPassTiming)) : Nil
+      @latest = passes
+      @frames += 1
+    end
+
+    # The summed GPU time of `#latest`, in milliseconds.
+    def total_milliseconds : Float64
+      @latest.sum(&.milliseconds)
+    end
+
+    # Drops `#latest`, for a renderer that stops measuring.
+    def clear : Nil
+      @latest = [] of GPUPassTiming
+    end
+  end
+
+  module DrawingRenderer
+    # This renderer's per-pass GPU timings, or `nil` when the backend cannot
+    # measure them (OpenGL, whose timer queries are unreliable on macOS).
+    def gpu_timings : GPUTimings?
+      nil
+    end
+  end
+end
