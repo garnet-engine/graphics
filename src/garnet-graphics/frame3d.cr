@@ -53,7 +53,8 @@ module Garnet::Graphics
   end
 
   class DrawBatch3D
-    MAX_INSTANCES = 32
+    MAX_INSTANCES         =   32
+    STORAGE_MAX_INSTANCES = 4096
     getter draw : Draw3D
     # Instances after the first: most batches are a single draw (every
     # skinned one is), so they don't each carry an array.
@@ -111,6 +112,19 @@ module Garnet::Graphics
       result
     end
 
+    # Packs all instance model matrices into a contiguous column-major byte
+    # buffer (64 bytes per instance) for storage-buffer instancing.
+    def pack_instance_matrices : Bytes
+      bytes = Bytes.new(size * 64)
+      each_transform do |matrix, idx|
+        base = idx * 64
+        16.times do |f_idx|
+          IO::ByteFormat::LittleEndian.encode(matrix.unsafe_fetch(f_idx), bytes[base + f_idx * 4, 4])
+        end
+      end
+      bytes
+    end
+
     protected def add(transform : Garnet::Math::Mat4) : Nil
       (@more ||= Array(Garnet::Math::Mat4).new(4)) << transform
     end
@@ -122,7 +136,9 @@ module Garnet::Graphics
     # testing their order does not change the image. Blended draws keep their
     # order and act as barriers, so nothing is batched across one. Skinned and
     # surface draws are never batched.
-    def self.collect(draws : Enumerable(Draw3D), pool : Pool? = nil) : Array(self)
+    def self.collect(draws : Enumerable(Draw3D), pool : Pool? = nil, *,
+                     max_instances : Int32 = MAX_INSTANCES) : Array(self)
+      raise ArgumentError.new("max_instances must be positive") unless max_instances > 0
       if pool
         pool.reset
         groups, open = pool.groups, pool.open
@@ -139,7 +155,7 @@ module Garnet::Graphics
         else
           key = key(draw)
           group = open[key]?
-          if group && group.size < MAX_INSTANCES
+          if group && group.size < max_instances
             group.add(draw.transform)
           else
             group = pool ? pool.take(draw) : new(draw)

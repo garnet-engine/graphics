@@ -670,3 +670,15 @@ projects a PBR decal volume (`Mesh3D::UNIT_BOX`, `[-0.5, 0.5]^3`) onto opaque
 surface-angle, depth and edge attenuation across GL, Metal, Vulkan and D3D12.
 `DecalAsset` parses, validates and serializes `garnet-decal-v1` (`.decal.json`)
 descriptors.
+
+### Compute passes, Forward+ clustered lighting and local shadow atlas
+
+`RendererFeatures` reports backend capabilities (`compute?`, `storage_buffers?`,
+`storage_images?`, `max_lights_per_view`, `max_instances_per_batch`).
+`ComputeShader`, `StorageBuffer`, `StorageImage` and `ComputePass` describe
+compute dispatches compiled from Slang `[shader("compute")]` programs across
+Vulkan, Metal, Direct3D 12 and GLSL 430. `Environment3D` supports up to 256
+lights (`ClusterGrid3D` bins them via CPU fallback or `shaders/cluster_cull.slang`),
+`LocalShadowAtlas` packs 16+ shadowed local lights into adaptive power-of-two
+tiles, and `DrawBatch3D.collect(..., max_instances:)` + `#pack_instance_matrices`
+lifts instancing up to 4,096 instances per storage-buffer draw.
