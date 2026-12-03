@@ -198,15 +198,18 @@ describe G::Mesh3DUniforms do
     fields = Mesh3D::Draw3D::FIELDS.to_h { |field| {field.name, field.offset} }
     pack = ->(uvs : Bool, sets : Int32?) do
       uniforms.draw(batch, uvs: uvs, uv_sets: sets, normals: true, colors: false, premultiplied: false,
-        base_bottom_up: false, map_flags: StaticArray[0_f32, 1_f32, 1_f32, 0_f32],
+        base_bottom_up: false, map_flags: StaticArray[0_f32, -1_f32, 1_f32, 0_f32],
         outline: StaticArray[0_f32, 0_f32, 0_f32, 0_f32], scene_depth_params: StaticArray[0_f32, 0_f32, 0_f32, 0_f32])
     end
     bytes = pack.call(true, 3)
     float(bytes, fields["attributes"]).should eq(3_f32)
     float(bytes, fields["material"] + 12).should eq(1_f32)
-    Array.new(4) { |index| float(bytes, fields["uvSets"] + index * 4) }.should eq([0_f32, 2_f32, 1_f32, 0_f32])
-    # The block appends uvSets last so earlier generated programs keep their offsets.
-    fields["uvSets"].should eq(Mesh3D::Draw3D::SIZE - 16)
+    # Each map flag is +-(1 + its UV set): the normal map (set 2) is stored
+    # bottom-up, the occlusion map (set 1) top-down.
+    Array.new(4) { |index| float(bytes, fields["mapFlags"] + index * 4) }.should eq([0_f32, -3_f32, 2_f32, 0_f32])
+    # The block layout is unchanged, so OpenGL links programs generated
+    # against it with the new vertex stage.
+    fields.has_key?("uvSets").should be_false
     float(pack.call(true, nil), fields["attributes"]).should eq(1_f32)
     float(pack.call(false, nil), fields["attributes"]).should eq(0_f32)
     expect_raises(ArgumentError, "Expected 0 to 4 UV sets, not 5") { pack.call(true, 5) }

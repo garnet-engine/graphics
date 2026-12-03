@@ -37,7 +37,8 @@ module Garnet::Graphics
 
     # Packs *batch*'s values and returns the block's bytes, which stay valid
     # until the next call. *map_flags* holds one value per physical map:
-    # 0 absent, 1 stored top-down, -1 stored bottom-up. *outline* is the
+    # 0 absent, 1 stored top-down, -1 stored bottom-up; the block scales each
+    # by 1 + the map's UV set. *outline* is the
     # width in target pixels, one pixel in NDC (x, y) and the thinning
     # distance; *scene_depth_params* is 1 / target size, the soft depth
     # distance and the NDC y sign of window coordinates. *uv_sets* is how
@@ -63,8 +64,9 @@ module Garnet::Graphics
       physical = material.physical_uniforms
       block.physical = StaticArray[physical[0], physical[1], physical[2], physical[3]]
       block.emission = StaticArray[physical[4], physical[5], physical[6], physical[7]]
-      block.map_flags = map_flags
-      block.uv_sets = material.physical_uv_sets
+      # Each present map's flag also carries its UV set: +-(1 + set).
+      map_sets = material.physical_uv_sets
+      block.map_flags = StaticArray(Float32, 4).new { |index| map_flags[index] * (1_f32 + map_sets[index]) }
       block.outline = outline
       block.scene_depth_params = scene_depth_params
       skin.try &.each_matrix { |matrix, index| block.set_joints(index, matrix) }

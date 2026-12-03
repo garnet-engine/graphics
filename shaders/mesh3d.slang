@@ -80,20 +80,20 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float roughness = draw.physical.z;
     float ambientOcclusion = 1.0;
     if (draw.mapFlags.x != 0.0) {
-        float3 factors = metallicRoughnessMap.Sample(orientedUV(uvSet(input, draw.uvSets.x), draw.mapFlags.x)).rgb;
+        float3 factors = metallicRoughnessMap.Sample(orientedUV(uvSet(input, mapUVSet(draw.mapFlags.x)), draw.mapFlags.x)).rgb;
         roughness *= factors.g;
         metallic *= factors.b;
     }
     if (draw.mapFlags.y != 0.0) {
-        float2 normalUV = uvSet(input, draw.uvSets.y);
+        float2 normalUV = uvSet(input, mapUVSet(draw.mapFlags.y));
         float3 encoded = normalMap.Sample(orientedUV(normalUV, draw.mapFlags.y)).rgb;
         normal = mappedNormal(normal, ddx(worldPosition), ddyUp(worldPosition),
                               ddx(normalUV), ddyUp(normalUV), encoded, draw.physical.w);
     }
     if (draw.mapFlags.z != 0.0)
-        ambientOcclusion = lerp(1.0, occlusionMap.Sample(orientedUV(uvSet(input, draw.uvSets.z), draw.mapFlags.z)).r, draw.emission.w);
+        ambientOcclusion = lerp(1.0, occlusionMap.Sample(orientedUV(uvSet(input, mapUVSet(draw.mapFlags.z)), draw.mapFlags.z)).r, draw.emission.w);
     if (draw.mapFlags.w != 0.0)
-        mappedEmission *= emissiveMap.Sample(orientedUV(uvSet(input, draw.uvSets.w), draw.mapFlags.w)).rgb;
+        mappedEmission *= emissiveMap.Sample(orientedUV(uvSet(input, mapUVSet(draw.mapFlags.w)), draw.mapFlags.w)).rgb;
     float3 albedo = texel.rgb * draw.tint.rgb * input.vertexColor.rgb;
     int debugView = int(draw.options.w + 0.5);
     if (debugView != 0) return debugViewColor(debugView, albedo, normal, worldPosition, alpha);
