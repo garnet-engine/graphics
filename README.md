@@ -509,6 +509,13 @@ if timings = renderer.gpu_timings
 end
 ```
 
+`renderer.frame_profiler` collects a structured `FrameDump` across every
+backend (OpenGL, Metal, Vulkan, D3D12) with per-pass render-target sizes,
+MSAA, pixel format, draw/instance/triangle counts, CPU time and merged GPU
+timestamp timings where supported. Setting `GARNET_RENDER_DUMP=passes.json`
+automatically records and atomically writes the latest frame's JSON dump to
+that path.
+
 ### Custom fragment programs
 
 A custom `Fragment3D` replaces a material's fragment stage and keeps its

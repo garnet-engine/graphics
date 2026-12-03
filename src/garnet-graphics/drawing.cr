@@ -326,7 +326,7 @@ module Garnet::Graphics
       render_scope do
         mark = transient_targets.checkpoint
         begin
-          image = render_scene_3d(frame)
+          image = profile_3d_pass(frame) { render_scene_3d(frame) }
           if (outline = frame.outline) && (mask = frame.outline_mask)
             outline_3d(image, render_transient_3d(mask), frame.target, outline)
           else
@@ -342,7 +342,7 @@ module Garnet::Graphics
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       begin
-        image = render_scene_3d_transient(frame)
+        image = profile_3d_pass(frame) { render_scene_3d_transient(frame) }
         output = if (outline = frame.outline) && (mask = frame.outline_mask)
                    outline_3d(image, render_transient_3d(mask), frame.target, outline, scratch: true)
                  else
@@ -378,33 +378,35 @@ module Garnet::Graphics
     end
 
     private def render_shadow_3d(shadow : Shadow3D) : Texture
-      faces = shadow.frames
-      return render_transient_3d(faces.first) if faces.size == 1
-      tile = shadow.target
-      if shadow.cascaded?
-        target = RenderTarget.new(faces.size * tile.width, tile.height)
+      with_pass_hint("shadow") do
+        faces = shadow.frames
+        return render_transient_3d(faces.first) if faces.size == 1
+        tile = shadow.target
+        if shadow.cascaded?
+          target = RenderTarget.new(faces.size * tile.width, tile.height)
+          images = faces.map { |face| render_transient_3d(face) }
+          atlas = Drawing.record do |canvas|
+            images.each_with_index do |image, slot|
+              canvas.save do
+                canvas.translate((slot * tile.width).to_f32, 0_f32)
+                canvas.draw_image(TextureRegion.new(image), tile.width.to_f32, tile.height.to_f32)
+              end
+            end
+          end
+          return render_content(atlas, target, 1, true)
+        end
+        target = RenderTarget.new(3 * tile.width, 2 * tile.height)
         images = faces.map { |face| render_transient_3d(face) }
         atlas = Drawing.record do |canvas|
           images.each_with_index do |image, slot|
             canvas.save do
-              canvas.translate((slot * tile.width).to_f32, 0_f32)
+              canvas.translate((slot % 3 * tile.width).to_f32, (slot // 3 * tile.height).to_f32)
               canvas.draw_image(TextureRegion.new(image), tile.width.to_f32, tile.height.to_f32)
             end
           end
         end
-        return render_content(atlas, target, 1, true)
+        render_content(atlas, target, 1, true)
       end
-      target = RenderTarget.new(3 * tile.width, 2 * tile.height)
-      images = faces.map { |face| render_transient_3d(face) }
-      atlas = Drawing.record do |canvas|
-        images.each_with_index do |image, slot|
-          canvas.save do
-            canvas.translate((slot % 3 * tile.width).to_f32, (slot // 3 * tile.height).to_f32)
-            canvas.draw_image(TextureRegion.new(image), tile.width.to_f32, tile.height.to_f32)
-          end
-        end
-      end
-      render_content(atlas, target, 1, true)
     end
 
     EMPTY_SHADOW_FIELDS = Array(Float32).new(Environment3D::MAX_LIGHTS * 24, 0_f32)
@@ -452,21 +454,23 @@ module Garnet::Graphics
     end
 
     private def outline_3d(image : Texture, mask : Texture, target : RenderTarget, style : Outline3D, *, scratch : Bool = false) : Texture
-      width, height = target.width.to_f32, target.height.to_f32
-      stencil = Drawing.record { |canvas| canvas.draw_image(TextureRegion.new(mask), width, height) }
-      soft = Drawing.record do |canvas|
-        canvas.effects(EffectChain.new([style.blur] of ImageEffect)) { canvas.draw(stencil) }
-      end
-      result = Drawing.record do |canvas|
-        canvas.draw_image(TextureRegion.new(image), width, height)
-        canvas.layer(mask: stencil, mask_mode: MaskMode::Luminance, inverted: true) do
-          canvas.layer(mask: soft, mask_mode: MaskMode::Luminance) do
-            canvas.scale(width, height)
-            canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(Drawing.white), tint: style.color))
+      with_pass_hint("outline") do
+        width, height = target.width.to_f32, target.height.to_f32
+        stencil = Drawing.record { |canvas| canvas.draw_image(TextureRegion.new(mask), width, height) }
+        soft = Drawing.record do |canvas|
+          canvas.effects(EffectChain.new([style.blur] of ImageEffect)) { canvas.draw(stencil) }
+        end
+        result = Drawing.record do |canvas|
+          canvas.draw_image(TextureRegion.new(image), width, height)
+          canvas.layer(mask: stencil, mask_mode: MaskMode::Luminance, inverted: true) do
+            canvas.layer(mask: soft, mask_mode: MaskMode::Luminance) do
+              canvas.scale(width, height)
+              canvas.draw_mesh(Drawing::QUAD, Material.new(TextureRegion.new(Drawing.white), tint: style.color))
+            end
           end
         end
+        render_content(result, target, 1, scratch)
       end
-      render_content(result, target, 1, scratch)
     end
 
     private def resolve_draws_3d(draws : Enumerable(Draw3D)) : Enumerable(Draw3D)
@@ -484,6 +488,58 @@ module Garnet::Graphics
     end
 
     @__render_storage_depth = 0
+    @__frame_profiler : FrameProfiler?
+    @__pass_hint : String?
+
+    # Per-frame pass metrics and optional `GARNET_RENDER_DUMP` JSON writer.
+    def frame_profiler : FrameProfiler
+      @__frame_profiler ||= FrameProfiler.new(renderer_backend_name)
+    end
+
+    # Short backend name recorded in `FrameDump` (e.g. `"gl"`, `"metal"`, `"vulkan"`, `"d3d12"`).
+    def renderer_backend_name : String
+      name = self.class.name.downcase
+      return "d3d12" if name.includes?("d3d12")
+      return "vulkan" if name.includes?("vulkan")
+      return "metal" if name.includes?("metal")
+      return "gl" if name.includes?("gl")
+      self.class.name
+    end
+
+    private def with_pass_hint(hint : String, &)
+      previous = @__pass_hint
+      @__pass_hint = hint
+      begin
+        yield
+      ensure
+        @__pass_hint = previous
+      end
+    end
+
+    private def profile_3d_pass(frame : Frame3D, &)
+      profiler = @__frame_profiler
+      return yield unless profiler && profiler.recording?
+      name = FrameProfiler.pass_name_for_3d(frame, @__pass_hint)
+      draws, instances, triangles = FrameProfiler.stats_for_3d(frame)
+      started = Time.instant
+      result = yield
+      elapsed_ms = (Time.instant - started).total_milliseconds
+      profiler.record_pass(RenderPassDump.new(name, frame.target.width, frame.target.height, frame.msaa,
+        FrameProfiler.format_name(frame.target.format), draws, instances, triangles, elapsed_ms))
+      result
+    end
+
+    private def profile_2d_pass(name : String, target : RenderTarget, draws : Enumerable(Draw), &)
+      profiler = @__frame_profiler
+      return yield unless profiler && profiler.recording?
+      draw_count, instances, triangles = FrameProfiler.stats_for_2d(draws)
+      started = Time.instant
+      result = yield
+      elapsed_ms = (Time.instant - started).total_milliseconds
+      profiler.record_pass(RenderPassDump.new(name, target.width, target.height, target.msaa,
+        FrameProfiler.format_name(target.format), draw_count, instances, triangles, elapsed_ms))
+      result
+    end
 
     private def render_storage_active? : Bool
       @__render_storage_depth > 0
@@ -493,12 +549,20 @@ module Garnet::Graphics
     end
 
     private def render_scope(&)
+      outermost = @__render_storage_depth == 0
+      profiler = frame_profiler
+      profiling = outermost && profiler.active?
+      if profiling
+        gpu_timings.try { |timings| timings.enabled = true } if profiler.dump_path
+        profiler.begin_frame
+      end
       @__render_storage_depth += 1
       begin
         yield
       ensure
         @__render_storage_depth -= 1
         maintain_render_storage unless render_storage_active?
+        profiler.end_frame(gpu_timings) if profiling
       end
     end
 
@@ -614,7 +678,9 @@ module Garnet::Graphics
       draws = acquire_draw_list
       begin
         append_drawing(drawing, target, projection, draws, pixel_scale, mark)
-        output = scratch ? render_transient(draws, target) : render(draws, target)
+        output = profile_2d_pass(@__pass_hint || "2d", target, draws) do
+          scratch ? render_transient(draws, target) : render(draws, target)
+        end
         output
       ensure
         release_draw_list(draws)
@@ -743,7 +809,7 @@ module Garnet::Graphics
         refl_draws = frame.reject { |d| d.material.receives_planar_reflection? || d.material.alpha.translucent? }
         refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format, msaa: frame.target.msaa)
         refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
-        refl_tex = render_transient_3d(refl_frame)
+        refl_tex = with_pass_hint("reflection") { render_transient_3d(refl_frame) }
         frame = frame.with_reflection_texture(refl_tex)
       end
       texture = render_transient_3d(frame)
