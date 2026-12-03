@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "program": "meshlet_cull",
+  "source": "meshlet_cull.slang",
+  "slang": "2026.21",
+  "entries": [
+    {
+      "name": "meshletCullMain",
+      "stage": "compute"
+    }
+  ],
+  "resources": [
+    {
+      "name": "params",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 0,
+      "block": "MeshletCullParams"
+    },
+    {
+      "name": "clusters",
+      "kind": "storage_buffer",
+      "set": 0,
+      "binding": 1
+    },
+    {
+      "name": "visibleIndices",
+      "kind": "rw_storage_buffer",
+      "set": 0,
+      "binding": 2
+    },
+    {
+      "name": "visibleCounter",
+      "kind": "rw_storage_buffer",
+      "set": 0,
+      "binding": 3
+    }
+  ],
+  "gl_blocks": {
+    "params": "garnet_block0"
+  },
+  "hlsl": {
+    "shader_model": "5_1",
+    "entry_function": "main",
+    "registers": [
+      {
+        "name": "params",
+        "kind": "cbv",
+        "register": "b0",
+        "index": 0,
+        "space": 0
+      },
+      {
+        "name": "clusters",
+        "kind": "srv",
+        "register": "t1",
+        "index": 1,
+        "space": 0
+      },
+      {
+        "name": "visibleIndices",
+        "kind": "uav",
+        "register": "u2",
+        "index": 2,
+        "space": 0
+      },
+      {
+        "name": "visibleCounter",
+        "kind": "uav",
+        "register": "u3",
+        "index": 3,
+        "space": 0
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "name": "MeshletCullParams",
+      "size": 128,
+      "fields": [
+        {
+          "name": "frustumPlanes",
+          "type": "float4",
+          "offset": 0,
+          "size": 96,
+          "count": 6,
+          "stride": 16
+        },
+        {
+          "name": "cameraPosError",
+          "type": "float4",
+          "offset": 96,
+          "size": 16
+        },
+        {
+          "name": "viewportMeta",
+          "type": "float4",
+          "offset": 112,
+          "size": 16
+        }
+      ]
+    }
+  ]
+}

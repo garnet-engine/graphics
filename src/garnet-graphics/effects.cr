@@ -373,6 +373,66 @@ module Garnet::Graphics
     end
   end
 
+  # GPU Screen-Space Reflections post-process pass (draw2d effect 12).
+  # Reads the rendered 3D color texture as primary image and a 24-bit RGB depth
+  # texture (from `Frame3D#depth_frame`) as secondary texture.
+  class SSRPass < ImageEffect
+    getter depth : Texture
+    getter settings : SSR3D
+    getter view_projection : Garnet::Math::Mat4
+    getter inverse_view_projection : Garnet::Math::Mat4
+    getter eye : Garnet::Math::Vec3
+
+    def initialize(@depth : Texture, @settings : SSR3D,
+                   @view_projection : Garnet::Math::Mat4,
+                   @inverse_view_projection : Garnet::Math::Mat4,
+                   @eye : Garnet::Math::Vec3)
+    end
+  end
+
+  # GPU Temporal Anti-Aliasing resolve pass (draw2d effect 13).
+  # Blends current frame (`image`) with *history* (`maskImage`) using 3x3 YCoCg
+  # variance neighborhood clamping and optional Contrast Adaptive Sharpening.
+  class TAAPass < ImageEffect
+    getter history : Texture
+    getter settings : TAA3D
+    getter motion_u : Float32
+    getter motion_v : Float32
+
+    def initialize(@history : Texture, @settings : TAA3D,
+                   @motion_u : Float32 = 0_f32, @motion_v : Float32 = 0_f32)
+    end
+  end
+
+  # GPU Spatial Upscaler pass (draw2d effect 14): FSR1-inspired EASU edge-directed
+  # upsampling with anti-ringing clamp + RCAS contrast-adaptive sharpening.
+  class UpscalerPass < ImageEffect
+    getter settings : Upscaler3D
+
+    def initialize(@settings : Upscaler3D = Upscaler3D.new)
+    end
+  end
+
+  # GPU 2D Dynamic Lighting pass (draw2d effect 15): shades a 2D scene texture
+  # with ambient plus up to 8 point/spot/directional `Light2D` sources and an
+  # optional tangent-space normal map.
+  class Lighting2DPass < ImageEffect
+    getter lighting : Lighting2D
+    getter viewport_width : Float32
+    getter viewport_height : Float32
+    getter normal_map : Texture?
+
+    def initialize(@lighting : Lighting2D, viewport_width : Number, viewport_height : Number,
+                   @normal_map : Texture? = nil)
+      @viewport_width = viewport_width.to_f32
+      @viewport_height = viewport_height.to_f32
+      unless @viewport_width.finite? && @viewport_width > 0_f32 &&
+             @viewport_height.finite? && @viewport_height > 0_f32
+        raise ArgumentError.new("Lighting2DPass requires positive viewport dimensions")
+      end
+    end
+  end
+
   class Recorder
     def effects(chain : EffectChain, &)
       content = group { yield }

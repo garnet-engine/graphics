@@ -140,9 +140,54 @@ module Garnet::Graphics
       when ColorLUT
         unmasked(material, "Color LUT")
         put(data, 116, 10_f32, effect.size.to_f32, effect.intensity, flag(effect.srgb_input?))
+      when SSRPass
+        unmasked(material, "SSR")
+        pack_ssr(data, effect)
+      when TAAPass
+        unmasked(material, "TAA")
+        cfg = effect.settings
+        put(data, 116, 13_f32, cfg.blend_factor, cfg.variance_gamma, cfg.sharpening,
+          effect.motion_u, effect.motion_v)
+      when UpscalerPass
+        cfg = effect.settings
+        put(data, 116, 14_f32, cfg.sharpness, cfg.mode.value.to_f32)
+      when Lighting2DPass
+        unmasked(material, "Lighting2D") if effect.normal_map
+        pack_lighting_2d(data, effect)
       when Nil
       else
         raise ArgumentError.new("Unsupported material effect #{effect.class}")
+      end
+    end
+
+    private def pack_ssr(data : Array(Float32), pass : SSRPass) : Nil
+      vp = pass.view_projection
+      inv = pass.inverse_view_projection
+      16.times { |idx| data[4 + idx] = vp.unsafe_fetch(idx) }
+      16.times { |idx| data[20 + idx] = inv.unsafe_fetch(idx) }
+      put(data, 36, pass.eye.x, pass.eye.y, pass.eye.z, 0_f32)
+      cfg = pass.settings
+      put(data, 116, 12_f32, cfg.max_steps.to_f32, cfg.step_size, cfg.max_distance,
+        cfg.thickness, cfg.roughness_cutoff, cfg.intensity, cfg.edge_fade)
+    end
+
+    private def pack_lighting_2d(data : Array(Float32), pass : Lighting2DPass) : Nil
+      lights = pass.lighting.lights
+      count = {lights.size, 8}.min
+      amb = pass.lighting.ambient
+      put(data, 116, 15_f32, count.to_f32, pass.viewport_width, flag(!pass.normal_map.nil?),
+        amb.red, amb.green, amb.blue, pass.viewport_height)
+      count.times do |idx|
+        light = lights[idx]
+        base = 4 + idx * 12
+        put(data, base, light.position.x, light.position.y, light.radius, light.height)
+        put(data, base + 4, light.color.red, light.color.green, light.color.blue, light.intensity)
+        kind_val = case light.kind
+                   in .directional? then -2_f32
+                   in .spot?        then light.outer_cos
+                   in .point?       then 2_f32
+                   end
+        put(data, base + 8, light.direction.x, light.direction.y, light.inner_cos, kind_val)
       end
     end
 

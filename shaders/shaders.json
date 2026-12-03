@@ -12,6 +12,8 @@
     "light_shaft.slang",
     "projected_decal.slang",
     "cluster_cull.slang",
+    "meshlet_cull.slang",
+    "vsm_pages.slang",
     "edges3d.slang",
     "ssao3d.slang",
     "draw2d.slang"

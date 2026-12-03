@@ -780,6 +780,15 @@ module Garnet::Graphics
       end
     end
 
+    # Returns a shallow copy of this frame targeting *new_target* (reusing
+    # `@draws` without copying), used for scaled internal upscaler rendering.
+    def with_target(new_target : RenderTarget) : self
+      self.class.adopt(@draws, view_projection, new_target, clear,
+        environment: environment, eye: eye, shadow: shadow, shadows: @shadows,
+        outline: @outline, outline_scale: outline_scale, edges: @edges, ssao: @ssao,
+        clip_plane: @clip_plane, flip_cull: flip_cull?, debug_view: @debug_view)
+    end
+
     # The multisample count this frame rasterizes with: its target's
     # `RenderTarget#msaa`, except that depth frames (`Output3D::Depth`) always
     # render single-sampled, because a resolve would average the depth their
