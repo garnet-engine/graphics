@@ -54,7 +54,7 @@ module Garnet::Graphics
         rect = {node.x * inv, node.y * inv, node.size * inv, node.size * inv}
         tile = LocalShadowTile.new(light_index, node.x, node.y, node.size, rect)
         @tiles << tile
-        return tile
+        tile
       end
     end
 

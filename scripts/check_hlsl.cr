@@ -17,7 +17,7 @@
 require "json"
 require "file_utils"
 
-PROFILES = {"vertex" => "vs_5_1", "fragment" => "ps_5_1"}
+PROFILES = {"vertex" => "vs_5_1", "fragment" => "ps_5_1", "compute" => "cs_5_1"}
 # Pixel shader inputs the rasterizer generates rather than the vertex stage.
 GENERATED      = {"FFACE", "PRIMID", "SAMPLE", "COVERAGE"}
 DEFAULT_VERTEX = "mesh3dVertex"
@@ -73,6 +73,7 @@ Dir.mkdir_p(listing_dir)
 failures = 0
 outputs = {} of String => Array(SignatureElement)
 inputs = [] of {String, String, String?, Array(SignatureElement)}
+computes = 0
 begin
   Dir.glob(File.join(dir, "*", "*.json").gsub('\\', '/')).sort.each do |manifest_path|
     manifest = JSON.parse(File.read(manifest_path))
@@ -91,10 +92,13 @@ begin
       if status.success?
         puts "ok   #{profile} #{source}"
         listing = File.read(listing_path)
-        if stage == "vertex"
+        case stage
+        when "vertex"
           outputs[name] = signature(listing, "Output")
-        else
+        when "fragment"
           inputs << {name, source, own_vertex, signature(listing, "Input")}
+        else
+          computes += 1
         end
       else
         failures += 1
@@ -103,7 +107,7 @@ begin
       end
     end
   end
-  abort "no HLSL entry points under #{dir}" if outputs.empty? && inputs.empty?
+  abort "no HLSL entry points under #{dir}" if outputs.empty? && inputs.empty? && computes == 0
   inputs.each do |name, source, own_vertex, signature|
     vertex_name = own_vertex || DEFAULT_VERTEX
     vertex = outputs[vertex_name]? || abort "#{source}: its vertex stage #{vertex_name} did not compile"
@@ -119,6 +123,6 @@ begin
 ensure
   FileUtils.rm_rf(listing_dir) if Dir.exists?(listing_dir)
 end
-checked = outputs.size + inputs.size
+checked = outputs.size + inputs.size + computes
 abort "#{failures} HLSL checks failed (#{checked} entry points)" if failures > 0
 puts "#{checked} HLSL entry points compile at shader model 5.1, and every fragment links with its vertex stage"
