@@ -488,9 +488,19 @@ module Garnet::Graphics
     # Optional linear RGBA per vertex, multiplied into the material colour.
     # Custom fragment programs receive it as `vertexColor`.
     getter colors : Stream(Float32)?
+    # UV sets after the first (`TEXCOORD_1` onward), for lightmaps, detail
+    # masks and painted second layouts. `uv_set(0)` is `uvs`; `uv_set(n)` is
+    # `extra_uvs[n - 1]`. Renderers don't upload these yet: they are CPU-side
+    # data for tools, bakers and custom pipelines.
+    getter extra_uvs : Array(Stream(Float32))
     getter bounds : Garnet::Math::Bounds3D
 
-    def initialize(@positions, @indices, @uvs = nil, @normals = nil, @colors = nil)
+    # Most UV sets a mesh carries, counting `uvs`.
+    MAX_UV_SETS = 4
+
+    def initialize(@positions, @indices, @uvs = nil, @normals = nil, @colors = nil,
+                   extra_uvs : Enumerable(Stream(Float32)) = [] of Stream(Float32))
+      @extra_uvs = extra_uvs.to_a
       unless positions.size > 0 && positions.size % 3 == 0
         raise ArgumentError.new("3D mesh requires finite XYZ positions")
       end
@@ -517,6 +527,30 @@ module Garnet::Graphics
       if color = colors
         raise ArgumentError.new("Expected one finite RGBA colour per vertex") unless color.size == vertex_count * 4 && color.all?(&.finite?)
       end
+      unless @extra_uvs.empty?
+        raise ArgumentError.new("Extra UV sets need a first UV set") unless uvs
+        raise ArgumentError.new("A 3D mesh holds at most #{MAX_UV_SETS} UV sets") if @extra_uvs.size >= MAX_UV_SETS
+        @extra_uvs.each do |set|
+          raise ArgumentError.new("Expected one finite UV pair per vertex") unless set.size == vertex_count * 2 && set.all?(&.finite?)
+        end
+      end
+    end
+
+    # Number of UV sets, counting `uvs` (0 when the mesh has none).
+    def uv_set_count : Int32
+      uvs ? 1 + extra_uvs.size : 0
+    end
+
+    # UV set *index* (0 is `uvs`), or nil when the mesh doesn't have it.
+    def uv_set(index : Int32) : Stream(Float32)?
+      return uvs if index == 0
+      index > 0 ? extra_uvs[index - 1]? : nil
+    end
+
+    # The same mesh with new positions (and normals), keeping indices, UV
+    # sets and colours. Used by CPU skinning and morph deformation.
+    def with_positions(positions : Stream(Float32), normals : Stream(Float32)? = @normals) : Mesh3D
+      Mesh3D.new(positions, indices, uvs, normals, colors, extra_uvs)
     end
 
     def vertex_count : Int32

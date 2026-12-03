@@ -385,6 +385,13 @@ environment = G::Environment3D.new(specular_environment: G::SpecularEnvironment3
 ## Depth-tested scenes
 
 `Mesh3D` carries indexed XYZ triangles, optional UVs and optional normals.
+Extra UV sets (`extra_uvs`, from glTF `TEXCOORD_1` onward, up to
+`Mesh3D::MAX_UV_SETS` sets in all) ride along for lightmaps, detail masks and
+painted second layouts; `uv_set(n)` reads set *n* and `uv_set_count` counts
+them. Renderers don't upload extra sets yet, so they are CPU-side data for
+tools and bakers. `with_positions` returns the mesh with new positions (and
+normals) and keeps every other stream, which is what CPU skinning and morphs
+use.
 `Material3D` defines linear tint, an optional texture/atlas region, sampling
 and wrap, culling and opaque/cutout/blended alpha. `Frame3D` adds the target,
 view-projection, environment and optional light shadow maps.
