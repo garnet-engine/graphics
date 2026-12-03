@@ -64,6 +64,7 @@ cbuffer Draw3D_std140 : register(b2, space0)
     float4 draw_sceneDepthParams : packoffset(c749);
     _Array_std140_vector_float_4_15 draw_cascadeShadow : packoffset(c750);
     _Array_std140_vector_float_4_2 draw_sceneEnv : packoffset(c765);
+    float4 draw_uvSets : packoffset(c767);
 };
 
 cbuffer LightShaftParameters_std140 : register(b9, space0)
@@ -89,6 +90,9 @@ struct SPIRV_Cross_Input
     float2 input_texcoord : TEXCOORD2;
     float4 garnet_link3 : TEXCOORD3;
     float3 garnet_link4 : TEXCOORD4;
+    float2 garnet_link5 : TEXCOORD5;
+    float2 garnet_link6 : TEXCOORD6;
+    float2 garnet_link7 : TEXCOORD7;
     float4 gl_FragCoord : SV_Position;
 };
 

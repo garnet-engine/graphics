@@ -388,8 +388,19 @@ environment = G::Environment3D.new(specular_environment: G::SpecularEnvironment3
 Extra UV sets (`extra_uvs`, from glTF `TEXCOORD_1` onward, up to
 `Mesh3D::MAX_UV_SETS` sets in all) ride along for lightmaps, detail masks and
 painted second layouts; `uv_set(n)` reads set *n* and `uv_set_count` counts
-them. Renderers don't upload extra sets yet, so they are CPU-side data for
-tools and bakers. `with_positions` returns the mesh with new positions (and
+them. Every renderer (OpenGL, OpenGL ES, Metal, Vulkan, Direct3D 12) uploads
+the extra sets as vertex inputs 6-8 only for meshes that have them; other
+meshes bind nothing new (OpenGL) or the shared zero stream that already
+stands in for missing colours. `Material3D#uv_set` picks the set the base
+texture samples and `MaterialMap3D#uv_set` the set of each physical map, so
+a lightmap-style occlusion map reads `uv_set: 1`:
+
+```crystal
+ao = Graphics::MaterialMap3D.new(baked_occlusion, uv_set: 1)
+material = Graphics::Material3D.new(texture: albedo, physical: Graphics::PhysicalMaterial3D.new(occlusion_map: ao))
+```
+
+A material that asks for a set the mesh lacks samples set 0. `with_positions` returns the mesh with new positions (and
 normals) and keeps every other stream, which is what CPU skinning and morphs
 use.
 `Material3D` defines linear tint, an optional texture/atlas region, sampling
@@ -566,8 +577,11 @@ material = Graphics::Material3D.new(program: GLOW, parameters: Graphics::ShaderP
 - `import garnet.mesh3d` gives the per-draw `Draw3D` block (`draw.tint`,
   `draw.material`, `draw.environment`, ...), the textures (`base`,
   `normalMap`, `shadowImage`, `sceneDepthImage`, ...) and the varyings
-  (`input.worldPosition`, `worldNormal`, `texcoord`, `vertexColor`, the
-  `position` in window coordinates). See
+  (`input.worldPosition`, `worldNormal`, `texcoord`, `vertexColor`,
+  `texcoord1`-`texcoord3` for the extra UV sets (set 0 where the mesh lacks
+  one), the `position` in window coordinates). `uvSet(input, set)` picks a
+  set by index, for example `uvSet(input, draw.material.w)` for the base
+  texture's. See
   [shaders/garnet/mesh3d.slang](shaders/garnet/mesh3d.slang) for the bindings.
 - `import garnet.lighting` adds the scene helpers:
   - `garnetLightCount()`, `garnetLight(i, worldPosition, out direction, out radiance)`
@@ -648,7 +662,8 @@ use their existing parameter bindings.
 
 `PhysicalMaterial3D` accepts a normal map, a combined metallic/roughness
 map, an occlusion map, and an emissive map. A `MaterialMap3D` supplies a
-texture and its own sampler. Maps sample the mesh's primary UVs. The data
+texture, its own sampler and the UV set it samples (the mesh's primary UVs
+by default). The data
 maps use linear channels. Roughness is green, metallic is blue, and
 occlusion is red. Normal maps use tangent-space RGB with a configurable
 XY scale. Emissive maps multiply the emissive color.

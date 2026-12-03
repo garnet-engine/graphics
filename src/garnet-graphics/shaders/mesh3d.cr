@@ -73,7 +73,7 @@ module Garnet::Graphics::Shaders::Mesh3D
 
   # Packs `Draw3D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw3D
-    SIZE = 12272
+    SIZE = 12288
 
     FIELDS = [
       Field.new("viewProjection", "float4x4", 0, nil, {} of String => Array(Float64 | String)),
@@ -100,6 +100,7 @@ module Garnet::Graphics::Shaders::Mesh3D
       Field.new("sceneDepthParams", "float4", 11984, nil, {} of String => Array(Float64 | String)),
       Field.new("cascadeShadow", "float4", 12000, 15, {} of String => Array(Float64 | String)),
       Field.new("sceneEnv", "float4", 12240, 2, {} of String => Array(Float64 | String)),
+      Field.new("uvSets", "float4", 12272, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -328,6 +329,12 @@ module Garnet::Graphics::Shaders::Mesh3D
       @bytes[12240, 32].fill(0_u8)
       values.each_with_index { |value, index| set_scene_env(index, value) }
       values
+    end
+
+    # Sets `uvSets` (float4).
+    def uv_sets=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12272, value, 4)
+      value
     end
 
     private def write_matrix(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil

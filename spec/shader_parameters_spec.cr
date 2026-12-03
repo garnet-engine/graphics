@@ -182,4 +182,33 @@ describe G::Mesh3DUniforms do
     float(bytes, fields["options"] + 12).should eq(G::DebugView3D::Normals.uniform)
     G::DebugView3D::Normals.uniform.should eq(3_f32)
   end
+
+  it "packs the bound UV set count and each texture's UV set" do
+    uniforms = G::Mesh3DUniforms.new
+    identity = Garnet::Math::Mat4.identity
+    uniforms.frame(view_projection: identity, environment: Array.new(92, 0_f32), probe: Array.new(24, 0_f32),
+      spots: Array.new(32, 0_f32), bound_shadows: Array.new(192, 0_f32), cascade_shadows: Array.new(60, 0_f32),
+      scene_env: Array.new(8, 0_f32), shadow_view: identity, shadow: StaticArray[0_f32, 0_f32, 0_f32, 0_f32],
+      clip_plane: StaticArray[0_f32, 0_f32, 0_f32, 0_f32], inverse_view_projection: identity, shadow_bottom_up: false)
+    white = G::Texture.new(G::Image.new(1, 1, Bytes[255, 255, 255, 255], color_space: G::ColorSpace::Linear))
+    material = G::Material3D.new(texture: white, uv_set: 1,
+      physical: G::PhysicalMaterial3D.new(normal_map: G::MaterialMap3D.new(white, uv_set: 2),
+        occlusion_map: G::MaterialMap3D.new(white, uv_set: 1)))
+    batch = G::DrawBatch3D.collect([G::Draw3D.new(G::Mesh3D::PLANE, identity, material: material)]).first
+    fields = Mesh3D::Draw3D::FIELDS.to_h { |field| {field.name, field.offset} }
+    pack = ->(uvs : Bool, sets : Int32?) do
+      uniforms.draw(batch, uvs: uvs, uv_sets: sets, normals: true, colors: false, premultiplied: false,
+        base_bottom_up: false, map_flags: StaticArray[0_f32, 1_f32, 1_f32, 0_f32],
+        outline: StaticArray[0_f32, 0_f32, 0_f32, 0_f32], scene_depth_params: StaticArray[0_f32, 0_f32, 0_f32, 0_f32])
+    end
+    bytes = pack.call(true, 3)
+    float(bytes, fields["attributes"]).should eq(3_f32)
+    float(bytes, fields["material"] + 12).should eq(1_f32)
+    Array.new(4) { |index| float(bytes, fields["uvSets"] + index * 4) }.should eq([0_f32, 2_f32, 1_f32, 0_f32])
+    # The block appends uvSets last so earlier generated programs keep their offsets.
+    fields["uvSets"].should eq(Mesh3D::Draw3D::SIZE - 16)
+    float(pack.call(true, nil), fields["attributes"]).should eq(1_f32)
+    float(pack.call(false, nil), fields["attributes"]).should eq(0_f32)
+    expect_raises(ArgumentError, "Expected 0 to 4 UV sets, not 5") { pack.call(true, 5) }
+  end
 end
