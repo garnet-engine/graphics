@@ -689,3 +689,11 @@ lights (`ClusterGrid3D` bins them via CPU fallback or `shaders/cluster_cull.slan
 `LocalShadowAtlas` packs 16+ shadowed local lights into adaptive power-of-two
 tiles, and `DrawBatch3D.collect(..., max_instances:)` + `#pack_instance_matrices`
 lifts instancing up to 4,096 instances per storage-buffer draw.
+
+## Phase 3 Graphics & Rendering (GI, TAA/Upscaling, LOD/Occlusion, 2D Lighting, Meshlets, VSM, Ray Tracing)
+
+- **Global Illumination & SSR:** `SH9` L2 spherical harmonics, `ProbeVolume3D` (`garnet-probe-volume-v1`) with trilinear irradiance/sky-visibility interpolation, box-projected `ReflectionProbe3D` / `ReflectionProbeSet3D`, `LightmapBaker` using `Mesh3D#uv_set(1)` + `BakeBvh` shadow/bounce rays + bilateral denoise, and `SSR3D` (`Frame3D#ssr`).
+- **TAA & Upscaling:** `TemporalJitter` (Halton 2/3 sub-pixel jitter), `TAA3D` (`Frame3D#taa`, YCoCg variance clamping + motion vectors), and `Upscaler3D` (`Frame3D#upscaler`, Spatial FSR1 + CAS sharpening).
+- **LOD & Occlusion:** `MeshSimplifier` automatic LOD chain generation and `OcclusionCuller3D` conservative Hi-Z software depth pyramid.
+- **2D Lighting:** `Light2D` (point/directional/spot), `Occluder2D` shadow polygons, `Material2D` normal/specular maps, `CanvasShader2D`, and `Lighting2D` evaluator.
+- **Premium Rendering Foundations:** `MeshletBuilder` / `MeshletMesh` (`garnet-meshlet-v1`) + `ClusterCuller`, `VsmAtlas` virtual shadow map clipmaps with static-page caching and LRU eviction, and `RayTracing::Blas` / `Tlas` / `PathTracer` alongside `RendererFeatures#ray_tracing?` and `#mesh_shaders?`.
