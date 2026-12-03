@@ -101,5 +101,6 @@ describe "Compute passes, Forward+ clustered lighting, local shadow atlas and st
     packed.size.should eq(200 * 64)
     buf = Garnet::Graphics::StorageBuffer.new(packed, stride: 64)
     buf.element_count.should eq(200)
+    Garnet::Graphics::DrawingRenderer::EMPTY_SHADOW_FIELDS.size.should eq(Garnet::Graphics::Environment3D::UNIFORM_MAX_LIGHTS * 24)
   end
 end

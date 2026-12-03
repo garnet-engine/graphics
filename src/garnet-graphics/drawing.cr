@@ -409,7 +409,7 @@ module Garnet::Graphics
       end
     end
 
-    EMPTY_SHADOW_FIELDS = Array(Float32).new(Environment3D::MAX_LIGHTS * 24, 0_f32)
+    EMPTY_SHADOW_FIELDS = Array(Float32).new(Environment3D::UNIFORM_MAX_LIGHTS * 24, 0_f32)
     EMPTY_CASCADES      = Array(Float32).new(60, 0_f32)
 
     private def shadow_inputs_3d(frame : Frame3D) : Tuple(Texture, Array(Float32), Array(Float32))
@@ -421,7 +421,7 @@ module Garnet::Graphics
         end
         return {Drawing.white, EMPTY_SHADOW_FIELDS, EMPTY_CASCADES}
       end
-      fields = Array(Float32).new(Environment3D::MAX_LIGHTS * 24, 0_f32)
+      fields = Array(Float32).new(Environment3D::UNIFORM_MAX_LIGHTS * 24, 0_f32)
       cascades = EMPTY_CASCADES
 
       maps = shadows.map { |bound| {bound, render_shadow_3d(bound.settings)} }
@@ -438,12 +438,14 @@ module Garnet::Graphics
               canvas.translate(x.to_f32, y.to_f32)
               canvas.draw_image(TextureRegion.new(texture), texture.width.to_f32, texture.height.to_f32)
             end
-            offset = bound.light_index * 24
             settings = bound.settings
             rect = StaticArray[x.to_f32 / width, y.to_f32 / height, texture.width.to_f32 / width, texture.height.to_f32 / height]
-            fields[offset, 16] = settings.shader_transform.to_a
-            fields[offset + 16, 4] = rect.to_a
-            fields[offset + 20, 4] = [settings.bias, settings.strength, settings.shader_mode, 0_f32]
+            if bound.light_index < Environment3D::UNIFORM_MAX_LIGHTS
+              offset = bound.light_index * 24
+              fields[offset, 16] = settings.shader_transform.to_a
+              fields[offset + 16, 4] = rect.to_a
+              fields[offset + 20, 4] = [settings.bias, settings.strength, settings.shader_mode, 0_f32]
+            end
             cascades = settings.cascade_uniforms(rect) if settings.cascaded?
             x += texture.width
           end
