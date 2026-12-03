@@ -101,18 +101,27 @@ drawings, sprites or materials.
 screen = Graphics::StreamingTexture.new(320, 200)
 screen.update(pixels)                 # copy a whole RGBA8 frame (optional stride:)
 screen.write { |back| fill(back) }    # or fill the back buffer in place
+screen.update(Graphics::PixelRect.new(256, 0, 256, 256), tile, stride: tile_row_bytes) # or change one rectangle
 canvas.draw_mesh(Graphics::Drawing::QUAD, Graphics::Material.new(screen.region))
 ```
 
-When a renderer (OpenGL, Metal or Vulkan) prepares the texture for a frame,
+When a renderer (OpenGL, OpenGL ES, Metal, Vulkan or Direct3D 12) prepares the texture for a frame,
 on its owner thread, it allocates a GPU texture once, caches it like a decoded
 texture (`release` frees it, `collect` sweeps it after the stream is
 collected) and uploads the most recently published frame, once per revision.
 Frames are double-buffered under a lock held only for the publish swap and the
 upload copy, so a pipelined render thread never sees a torn frame; a frame
 drawn after newer pixels were published shows the newer ones. Publish from one
-thread at a time. `#write` yields the frame from two publishes ago, so
-overwrite every pixel.
+thread at a time. `#write` yields stale pixels (the frame from two whole
+publishes ago), so overwrite every pixel.
+
+`#update(rect, pixels, stride)` copies into one rectangle of the published
+frame (under the same lock) and keeps the rest. The stream remembers the last
+`StreamingTexture::HISTORY` rectangles, so each renderer uploads only the
+rectangles published since its own copy, with a sub-image copy per
+rectangle. Editor canvases keep one large texture and re-upload its dirty
+tiles this way. A renderer that fell further behind, rectangles that together
+cover the texture, and mipmapped streams upload the whole frame.
 
 `StreamingTexture.new(w, h, mipmaps: true)` keeps a mip chain that the
 renderer regenerates on the GPU each time it uploads a newer revision (one
