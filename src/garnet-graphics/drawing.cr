@@ -930,7 +930,7 @@ module Garnet::Graphics
     private def append_effects(operation : EffectsOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
       effect_mark = transient_targets.checkpoint
       effects = operation.chain.effects
-      work_target = if target.format.hdr? || (effects.any? { |e| e.is_a?(Bloom) || e.is_a?(ToneMap) || e.is_a?(DepthOfField) || e.is_a?(DepthOfField3D) } && drawing_uses_hdr?(operation.content))
+      work_target = if target.format.hdr? || (effects.any? { |e| e.is_a?(Bloom) || e.is_a?(ToneMap) || e.is_a?(DepthOfField) || e.is_a?(DepthOfField3D) || (e.is_a?(ColorGrade) && e.tone_map) } && drawing_uses_hdr?(operation.content))
                       RenderTarget.new(target.width, target.height, format: ColorFormat::RGBA16F)
                     else
                       target
@@ -940,7 +940,9 @@ module Garnet::Graphics
       # follows in the chain stays at that size, and the result is
       # stretched back over the target when it's laid down.
       reduction = 1
-      effects.each do |effect|
+      index = 0
+      while index < effects.size
+        effect, index = next_effect(effects, index)
         case effect
         when GaussianBlur
           sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
@@ -975,6 +977,9 @@ module Garnet::Graphics
           sdr_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8)
           content = render_transient([effect_draw(content, effect)], reduced(sdr_target, reduction))
           work_target = sdr_target
+        when ColorGrade
+          work_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8) if effect.tone_map
+          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when Antialias
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when ColorLUT
@@ -988,6 +993,56 @@ module Garnet::Graphics
       end
       draws << surface_draw(content)
       collapse_segment(draws, target, mark)
+    end
+
+    # The effect at *index* in *effects* and the index after it, fusing a
+    # run of `ToneMap`, `ColorLUT` and `Vignette` in that order (skipping
+    # zero-intensity LUTs and vignettes, which change nothing) into one
+    # `ColorGrade`. A run of one step stays that step's own effect.
+    private def next_effect(effects : Array(ImageEffect), index : Int32) : {ImageEffect, Int32}
+      effect = effects[index]
+      return {effect, index + 1} unless grade_rank(effect)
+      tone_map = nil.as(ToneMap?)
+      lut = nil.as(ColorLUT?)
+      vignette = nil.as(Vignette?)
+      rank = -1
+      steps = 0
+      while index < effects.size
+        step = effects[index]
+        step_rank = grade_rank(step)
+        break unless step_rank
+        unless grade_noop?(step)
+          break if step_rank <= rank
+          rank = step_rank
+          steps += 1
+          case step
+          when ToneMap  then tone_map = step
+          when ColorLUT then lut = step
+          when Vignette then vignette = step
+          end
+        end
+        index += 1
+      end
+      return {effect, index} if steps == 0
+      return {tone_map || lut || vignette || effect, index} if steps == 1
+      {ColorGrade.new(tone_map: tone_map, lut: lut, vignette: vignette), index}
+    end
+
+    # A grade step's place in a fused `ColorGrade`, or nil for other effects.
+    private def grade_rank(effect : ImageEffect) : Int32?
+      case effect
+      when ToneMap  then 0
+      when ColorLUT then 1
+      when Vignette then 2
+      end
+    end
+
+    private def grade_noop?(effect : ImageEffect) : Bool
+      case effect
+      when ColorLUT then effect.intensity <= 0_f32
+      when Vignette then effect.intensity <= 0_f32
+      else               false
+      end
     end
 
     @[NoInline]

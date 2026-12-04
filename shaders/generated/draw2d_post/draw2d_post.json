@@ -408,7 +408,7 @@
     },
     {
       "name": "Draw2D",
-      "size": 704,
+      "size": 144,
       "fields": [
         {
           "name": "transform",
@@ -445,14 +445,6 @@
           "type": "float4",
           "offset": 128,
           "size": 16
-        },
-        {
-          "name": "g",
-          "type": "float4",
-          "offset": 144,
-          "size": 560,
-          "count": 35,
-          "stride": 16
         }
       ]
     }

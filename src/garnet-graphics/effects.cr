@@ -373,6 +373,22 @@ module Garnet::Graphics
     end
   end
 
+  # Tone mapping, a color LUT and a vignette applied in one pass, in that
+  # order. An `ImageChain` fuses each run of `ToneMap`, `ColorLUT` and
+  # `Vignette` in that order into one, so a grade of several steps costs one
+  # draw and no intermediate targets; its result matches running the steps
+  # in turn up to the intermediate targets' rounding. Put one in a chain to
+  # fuse the steps explicitly.
+  class ColorGrade < ImageEffect
+    getter tone_map : ToneMap?
+    getter lut : ColorLUT?
+    getter vignette : Vignette?
+
+    def initialize(*, @tone_map : ToneMap? = nil, @lut : ColorLUT? = nil, @vignette : Vignette? = nil)
+      raise ArgumentError.new("A color grade needs a tone map, LUT or vignette") unless tone_map || lut || vignette
+    end
+  end
+
   # GPU Screen-Space Reflections post-process pass (`ssrFragment` in
   # `shaders/draw2d_post.slang`).
   # Reads the rendered 3D color texture as primary image and a 24-bit RGB depth

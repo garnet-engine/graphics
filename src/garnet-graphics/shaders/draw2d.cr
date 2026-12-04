@@ -106,6 +106,14 @@ module Garnet::Graphics::Shaders::Draw2D
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.glsl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.hlsl") }})
+  COLOR_GRADE_FRAGMENT = Entry.new("colorGradeFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.ios.metal") }},
+    "colorGradeFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.hlsl") }})
   PRESENT_VERTEX = Entry.new("presentVertex", :vertex,
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentVertex.spv") }}.to_slice,
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentVertex.metal") }},
@@ -123,7 +131,7 @@ module Garnet::Graphics::Shaders::Draw2D
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentFragment.hlsl") }})
 
-  ENTRIES = [DRAW2D_VERTEX, DRAW2D_FRAGMENT, BLEND_FRAGMENT, DISPLACEMENT_FRAGMENT, COLOR_MATRIX_FRAGMENT, BLUR_FRAGMENT, TONE_MAP_FRAGMENT, ANTIALIAS_FRAGMENT, BLOOM_THRESHOLD_FRAGMENT, BLOOM_COMPOSITE_FRAGMENT, COLOR_LUT_FRAGMENT, VIGNETTE_FRAGMENT, PRESENT_VERTEX, PRESENT_FRAGMENT]
+  ENTRIES = [DRAW2D_VERTEX, DRAW2D_FRAGMENT, BLEND_FRAGMENT, DISPLACEMENT_FRAGMENT, COLOR_MATRIX_FRAGMENT, BLUR_FRAGMENT, TONE_MAP_FRAGMENT, ANTIALIAS_FRAGMENT, BLOOM_THRESHOLD_FRAGMENT, BLOOM_COMPOSITE_FRAGMENT, COLOR_LUT_FRAGMENT, VIGNETTE_FRAGMENT, COLOR_GRADE_FRAGMENT, PRESENT_VERTEX, PRESENT_FRAGMENT]
 
   # Descriptor set 0 bindings. Metal buffer, texture and sampler indices equal these.
   BINDINGS = {
@@ -137,6 +145,7 @@ module Garnet::Graphics::Shaders::Draw2D
     "bloomComposite" => 4,
     "colorLut"       => 4,
     "vignette"       => 4,
+    "colorGrade"     => 4,
     "image"          => 0,
     "maskImage"      => 1,
     "draw"           => 2,
@@ -157,6 +166,7 @@ module Garnet::Graphics::Shaders::Draw2D
     {"bloomComposite", :cbv, 4, 0},
     {"colorLut", :cbv, 4, 0},
     {"vignette", :cbv, 4, 0},
+    {"colorGrade", :cbv, 4, 0},
     {"image", :srv, 0, 0},
     {"image", :sampler, 0, 0},
     {"maskImage", :srv, 1, 0},
@@ -180,6 +190,7 @@ module Garnet::Graphics::Shaders::Draw2D
     "bloomComposite" => "garnet_block4",
     "colorLut"       => "garnet_block4",
     "vignette"       => "garnet_block4",
+    "colorGrade"     => "garnet_block4",
   }
 
   # Packs `Draw2DPaint` in its std140 layout; upload `#bytes` to the uniform buffer.
@@ -676,9 +687,108 @@ module Garnet::Graphics::Shaders::Draw2D
     end
   end
 
+  # Packs `ColorGradeParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct ColorGradeParams
+    SIZE = 48
+
+    FIELDS = [
+      Field.new("toneMap", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("exposure", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("curve", "float", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("lutIntensity", "float", 12, nil, {} of String => Array(Float64 | String)),
+      Field.new("lutSize", "float", 16, nil, {} of String => Array(Float64 | String)),
+      Field.new("lutSrgbInput", "float", 20, nil, {} of String => Array(Float64 | String)),
+      Field.new("vignetteIntensity", "float", 24, nil, {} of String => Array(Float64 | String)),
+      Field.new("vignetteSmoothness", "float", 28, nil, {} of String => Array(Float64 | String)),
+      Field.new("vignetteColor", "float3", 32, nil, {} of String => Array(Float64 | String)),
+      Field.new("vignetteRoundness", "float", 44, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `toneMap` (float).
+    def tone_map=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `exposure` (float).
+    def exposure=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    # Sets `curve` (float).
+    def curve=(value : Float32) : Float32
+      put(8, value)
+      value
+    end
+
+    # Sets `lutIntensity` (float).
+    def lut_intensity=(value : Float32) : Float32
+      put(12, value)
+      value
+    end
+
+    # Sets `lutSize` (float).
+    def lut_size=(value : Float32) : Float32
+      put(16, value)
+      value
+    end
+
+    # Sets `lutSrgbInput` (float).
+    def lut_srgb_input=(value : Float32) : Float32
+      put(20, value)
+      value
+    end
+
+    # Sets `vignetteIntensity` (float).
+    def vignette_intensity=(value : Float32) : Float32
+      put(24, value)
+      value
+    end
+
+    # Sets `vignetteSmoothness` (float).
+    def vignette_smoothness=(value : Float32) : Float32
+      put(28, value)
+      value
+    end
+
+    # Sets `vignetteColor` (float3).
+    def vignette_color=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(32, value, 3)
+      value
+    end
+
+    # Sets `vignetteRoundness` (float).
+    def vignette_roundness=(value : Float32) : Float32
+      put(44, value)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
   # Packs `Draw2D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw2D
-    SIZE = 704
+    SIZE = 144
 
     FIELDS = [
       Field.new("transform", "float4x4", 0, nil, {} of String => Array(Float64 | String)),
@@ -687,7 +797,6 @@ module Garnet::Graphics::Shaders::Draw2D
       Field.new("flags", "float4", 96, nil, {} of String => Array(Float64 | String)),
       Field.new("sources", "float4", 112, nil, {} of String => Array(Float64 | String)),
       Field.new("target", "float4", 128, nil, {} of String => Array(Float64 | String)),
-      Field.new("g", "float4", 144, 35, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -736,21 +845,6 @@ module Garnet::Graphics::Shaders::Draw2D
     def target=(value : Indexable(Float32)) : Indexable(Float32)
       write_vector(128, value, 4)
       value
-    end
-
-    # Sets element *index* of `g` (float4[35]).
-    def set_g(index : Int, value : Indexable(Float32)) : self
-      raise IndexError.new("g index #{index} outside 0...35") unless 0 <= index < 35
-      write_vector(144 + index.to_i32 * 16, value, 4)
-      self
-    end
-
-    # Sets the first `values.size` elements of `g` and zeroes the rest.
-    def g=(values : Indexable) : Indexable
-      raise ArgumentError.new("g holds 35 elements, not #{values.size}") if values.size > 35
-      @bytes[144, 560].fill(0_u8)
-      values.each_with_index { |value, index| set_g(index, value) }
-      values
     end
 
     private def write_matrix(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil

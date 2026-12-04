@@ -2,7 +2,8 @@
 // textured meshes with an optional per-vertex light/dark tint, coverage masks
 // and gradient and image pattern paints. Each 2D image effect has its own
 // fragment stage (blend-mode compositing, displacement, color matrix, blur,
-// tonemap, antialias, bloom, color LUT, vignette); the 3D post resolves are
+// tonemap, antialias, bloom, color LUT, vignette, and the fused color grade);
+// the 3D post resolves are
 // in `draw2d_post.slang`. Every fragment stage pairs with `draw2dVertex` and
 // shares the bindings of `garnet.draw2d`, so a renderer builds one pipeline
 // per fragment stage over one layout. A present pair copies a finished frame
@@ -342,23 +343,28 @@ public struct ToneMapParams {
 
 [[vk::binding(4, 0)]] ConstantBuffer<ToneMapParams> toneMap;
 
-// Maps HDR to SDR.
-[shader("fragment")]
-float4 toneMapFragment(Varyings input) : SV_Target {
-    float4 c = effectInput(input);
-    if (c.a <= 0.0) return finishDraw(float4(0.0), input);
-    float3 exposed = max(c.rgb / c.a, float3(0.0)) * toneMap.exposure;
+// Maps exposed straight HDR color to SDR along *curve*.
+float3 toneMapCurve(float3 exposed, float curve) {
     float3 mapped;
-    if (toneMap.curve > 1.5) {
+    if (curve > 1.5) {
         mapped = clamp((exposed * (2.51 * exposed + 0.03)) / (exposed * (2.43 * exposed + 0.59) + 0.14), 0.0, 1.0);
-    } else if (toneMap.curve > 0.5) {
+    } else if (curve > 0.5) {
         float luma = dot(exposed, float3(0.2126, 0.7152, 0.0722));
         float mappedLuma = luma / (1.0 + luma * 0.55);
         mapped = clamp(exposed * (mappedLuma / max(luma, 1e-5)), 0.0, 1.0);
     } else {
         mapped = 1.0 - 1.0 / (1.0 + exposed);
     }
-    return finishDraw(float4(c.a * mapped, c.a), input);
+    return mapped;
+}
+
+// Maps HDR to SDR.
+[shader("fragment")]
+float4 toneMapFragment(Varyings input) : SV_Target {
+    float4 c = effectInput(input);
+    if (c.a <= 0.0) return finishDraw(float4(0.0), input);
+    float3 exposed = max(c.rgb / c.a, float3(0.0)) * toneMap.exposure;
+    return finishDraw(float4(c.a * toneMapCurve(exposed, toneMap.curve), c.a), input);
 }
 
 // Antialiasing, which has no parameter block: a fast approximate pass (after Lottes' FXAA) blending along each
@@ -436,15 +442,10 @@ public struct ColorLutParams {
 
 [[vk::binding(4, 0)]] ConstantBuffer<ColorLutParams> colorLut;
 
-// Grades through the strip LUT bound as the mask.
-[shader("fragment")]
-float4 colorLutFragment(Varyings input) : SV_Target {
-    float4 c = effectInput(input);
-    float intensity = colorLut.intensity;
-    if (intensity <= 0.0 || c.a <= 0.0) return finishDraw(c, input);
-    float size = colorLut.size;
-    float3 straight = clamp(c.rgb / c.a, 0.0, 1.0);
-    float3 coord = colorLut.srgbInput > 0.5 ? encodeColor(straight) : straight;
+// *straight* (in 0 to 1) graded through the strip LUT of *size* bound as
+// the mask, mixed in by *intensity*; *srgb* looks up sRGB-encoded colors.
+float3 lutGrade(float3 straight, float size, float intensity, float srgb) {
+    float3 coord = srgb > 0.5 ? encodeColor(straight) : straight;
     float maxIdx = size - 1.0;
     float blue = coord.b * maxIdx;
     float slice0 = floor(blue);
@@ -455,7 +456,17 @@ float4 colorLutFragment(Varyings input) : SV_Target {
     float3 tap0 = sampleMask(float2(slice0 / size + uBase, v)).rgb;
     float3 tap1 = sampleMask(float2(slice1 / size + uBase, v)).rgb;
     float3 graded = lerp(tap0, tap1, fraction);
-    return finishDraw(float4(lerp(straight, graded, intensity) * c.a, c.a), input);
+    return lerp(straight, graded, intensity);
+}
+
+// Grades through the strip LUT bound as the mask.
+[shader("fragment")]
+float4 colorLutFragment(Varyings input) : SV_Target {
+    float4 c = effectInput(input);
+    float intensity = colorLut.intensity;
+    if (intensity <= 0.0 || c.a <= 0.0) return finishDraw(c, input);
+    float3 straight = clamp(c.rgb / c.a, 0.0, 1.0);
+    return finishDraw(float4(lutGrade(straight, colorLut.size, intensity, colorLut.srgbInput) * c.a, c.a), input);
 }
 
 // The color the edges darken toward, by how much, how soft the falloff is
@@ -469,16 +480,63 @@ public struct VignetteParams {
 
 [[vk::binding(4, 0)]] ConstantBuffer<VignetteParams> vignette;
 
+// *straight* darkened toward *color* at *uv*'s distance from the centre.
+float3 vignetteMix(float3 straight, float2 uv, float3 color, float intensity, float smoothness, float roundness) {
+    float2 p = (uv - 0.5) * 2.0;
+    p.x *= roundness;
+    float vig = smoothstep(1.0 - smoothness, 1.45, length(p)) * intensity;
+    return lerp(straight, color, clamp(vig, 0.0, 1.0));
+}
+
 // Darkens the frame's edges.
 [shader("fragment")]
 float4 vignetteFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     if (c.a <= 0.0) return finishDraw(c, input);
-    float2 p = (input.texcoord - 0.5) * 2.0;
-    p.x *= vignette.roundness;
-    float vig = smoothstep(1.0 - vignette.smoothness, 1.45, length(p)) * vignette.intensity;
     float3 straight = c.rgb / c.a;
-    return finishDraw(float4(lerp(straight, vignette.color, clamp(vig, 0.0, 1.0)) * c.a, c.a), input);
+    float3 mixed = vignetteMix(straight, input.texcoord, vignette.color, vignette.intensity, vignette.smoothness, vignette.roundness);
+    return finishDraw(float4(mixed * c.a, c.a), input);
+}
+
+// Tone mapping, a color LUT and a vignette in one pass, in that order: the
+// pass planner fuses a chain's run of them. `toneMap` is 1 to tone map
+// first (by `exposure` and `curve`, as `ToneMapParams`); a zero
+// `lutIntensity` skips the LUT bound as the mask, and a zero
+// `vignetteIntensity` the vignette (their other fields as
+// `ColorLutParams` and `VignetteParams`).
+public struct ColorGradeParams {
+    public float toneMap;
+    public float exposure;
+    public float curve;
+    public float lutIntensity;
+    public float lutSize;
+    public float lutSrgbInput;
+    public float vignetteIntensity;
+    public float vignetteSmoothness;
+    public float3 vignetteColor;
+    public float vignetteRoundness;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<ColorGradeParams> colorGrade;
+
+// The fused color grade: each step works on straight color, so it matches
+// running the steps' own stages in turn up to their intermediate targets'
+// rounding.
+[shader("fragment")]
+float4 colorGradeFragment(Varyings input) : SV_Target {
+    float4 c = effectInput(input);
+    bool toneMapped = colorGrade.toneMap > 0.5;
+    if (c.a <= 0.0) return finishDraw(toneMapped ? float4(0.0) : c, input);
+    float3 straight = c.rgb / c.a;
+    if (toneMapped) straight = toneMapCurve(max(straight, float3(0.0)) * colorGrade.exposure, colorGrade.curve);
+    if (colorGrade.lutIntensity > 0.0) {
+        straight = lutGrade(clamp(straight, 0.0, 1.0), colorGrade.lutSize, colorGrade.lutIntensity, colorGrade.lutSrgbInput);
+    }
+    if (colorGrade.vignetteIntensity > 0.0) {
+        straight = vignetteMix(straight, input.texcoord, colorGrade.vignetteColor, colorGrade.vignetteIntensity,
+                               colorGrade.vignetteSmoothness, colorGrade.vignetteRoundness);
+    }
+    return finishDraw(float4(straight * c.a, c.a), input);
 }
 
 struct PresentVaryings {

@@ -487,7 +487,7 @@ module Garnet::Graphics::Shaders::Draw2DPost
 
   # Packs `Draw2D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw2D
-    SIZE = 704
+    SIZE = 144
 
     FIELDS = [
       Field.new("transform", "float4x4", 0, nil, {} of String => Array(Float64 | String)),
@@ -496,7 +496,6 @@ module Garnet::Graphics::Shaders::Draw2DPost
       Field.new("flags", "float4", 96, nil, {} of String => Array(Float64 | String)),
       Field.new("sources", "float4", 112, nil, {} of String => Array(Float64 | String)),
       Field.new("target", "float4", 128, nil, {} of String => Array(Float64 | String)),
-      Field.new("g", "float4", 144, 35, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -545,21 +544,6 @@ module Garnet::Graphics::Shaders::Draw2DPost
     def target=(value : Indexable(Float32)) : Indexable(Float32)
       write_vector(128, value, 4)
       value
-    end
-
-    # Sets element *index* of `g` (float4[35]).
-    def set_g(index : Int, value : Indexable(Float32)) : self
-      raise IndexError.new("g index #{index} outside 0...35") unless 0 <= index < 35
-      write_vector(144 + index.to_i32 * 16, value, 4)
-      self
-    end
-
-    # Sets the first `values.size` elements of `g` and zeroes the rest.
-    def g=(values : Indexable) : Indexable
-      raise ArgumentError.new("g holds 35 elements, not #{values.size}") if values.size > 35
-      @bytes[144, 560].fill(0_u8)
-      values.each_with_index { |value, index| set_g(index, value) }
-      values
     end
 
     private def write_matrix(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
