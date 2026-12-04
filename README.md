@@ -629,8 +629,11 @@ material = Graphics::Material3D.new(program: GLOW, parameters: Graphics::ShaderP
 ### Built-in shader programs
 
 The 2D draw pipeline ([shaders/draw2d.slang](shaders/draw2d.slang): meshes,
-vertex tints, coverage masks, gradient and pattern paints, blend modes and the
-image effects, plus the Metal present pass), the built-in 3D mesh program ([shaders/mesh3d.slang](shaders/mesh3d.slang))
+vertex tints, coverage masks and gradient and pattern paints in
+`draw2dFragment`, one fragment stage per 2D image effect, plus the Metal
+present pass; [shaders/draw2d_post.slang](shaders/draw2d_post.slang): one
+stage per post resolve, namely depth of field, SSR, TAA, the upscaler and 2D
+lighting), the built-in 3D mesh program ([shaders/mesh3d.slang](shaders/mesh3d.slang))
 and the `Materials3D` programs (`stylized_lit.slang`, `lit_sprite.slang`,
 `terrain_splat.slang`, `stylized_water.slang`, `foliage_wind.slang`,
 `fire_particle.slang`, `light_shaft.slang`) and the screen-space edge-line
@@ -643,15 +646,20 @@ regenerates the modules in [src/garnet-graphics/shaders](src/garnet-graphics/sha
 `Graphics::Shaders::Mesh3D::Draw3D` is the typed std140 packer for the
 per-draw block, which `Mesh3DUniforms` fills for every renderer;
 `Draw2DUniforms` fills the 2D pipeline's `Draw2D` block (transform, region,
-tint, image and mask flags, clip conventions and paint parameters);
+tint, image and mask flags, clip conventions and paint parameters), which
+every 2D fragment stage reads over the same bindings, and
+`Draw2DFragment.for(material)` names the stage that draws a material, so a
+renderer caches one pipeline per `Draw2DFragment#entry`, each paired with
+`DRAW2D_VERTEX`;
 `Edges3D#uniforms` and `SSAO3D#uniforms` pack the screen passes' blocks. The outputs
 are committed, so building Garnet needs no shader compiler. Run the command
 after editing a `.slang` file, and `garnet shaders build graphics/shaders --check`
 to confirm the committed outputs are current. On Windows,
 `crystal run scripts/check_hlsl.cr` compiles every HLSL entry point with the
 Windows SDK's `fxc.exe` (`vs_5_1`/`ps_5_1`) and checks that each fragment
-stage links by register with its vertex stage (its program's own, or
-`mesh3dVertex` for the `Materials3D` programs), and that no entry point
+stage links by register with its vertex stage (its program's own,
+`draw2dVertex` for `draw2d_post`, or `mesh3dVertex` for the `Materials3D`
+programs), and that no entry point
 exceeds 4096 instruction slots; CI runs it. WARP, Direct3D 12's software
 rasterizer, returns wrong colours from pixel shaders much past that size, and
 fxc unrolls any loop that samples with implicit gradients, so loops that
@@ -725,4 +733,4 @@ lifts instancing up to 4,096 instances per storage-buffer draw.
 - **LOD & Occlusion:** `MeshSimplifier` automatic LOD chain generation and `OcclusionCuller3D` conservative Hi-Z software depth pyramid.
 - **2D Lighting:** `Light2D` (point/directional/spot), `Occluder2D` shadow polygons, `Material2D` normal/specular maps, `CanvasShader2D`, and `Lighting2D` evaluator.
 - **Premium Rendering Foundations:** `MeshletBuilder` / `MeshletMesh` (`garnet-meshlet-v1`) + `ClusterCuller` + `shaders/meshlet_cull.slang`, `VsmAtlas` virtual shadow map clipmaps + `shaders/vsm_pages.slang`, and `RayTracing::Blas` / `Tlas` / `PathTracer` alongside `RendererFeatures#ray_tracing?` and `#mesh_shaders?`.
-- **Cross-Backend GPU Passes (`shaders/draw2d.slang` + `DrawingRenderer`):** `SSRPass` (effect 12, world/screen-space ray-march over `Frame3D#depth_frame`), `TAAPass` (effect 13, ping-pong temporal history with 3×3 YCoCg variance clamping + CAS), `UpscalerPass` (effect 14, scaled internal 3D render + FSR1 EASU/RCAS spatial upscaling), and `Lighting2DPass` (effect 15, up to 8 GPU point/spot/directional 2D lights with optional normal map). Executed automatically by `DrawingRenderer` across OpenGL, Metal, Vulkan, and D3D12.
+- **Cross-Backend GPU Passes (`shaders/draw2d_post.slang` + `DrawingRenderer`):** `SSRPass` (effect 12, world/screen-space ray-march over `Frame3D#depth_frame`), `TAAPass` (effect 13, ping-pong temporal history with 3×3 YCoCg variance clamping + CAS), `UpscalerPass` (effect 14, scaled internal 3D render + FSR1 EASU/RCAS spatial upscaling), and `Lighting2DPass` (effect 15, up to 8 GPU point/spot/directional 2D lights with optional normal map). Executed automatically by `DrawingRenderer` across OpenGL, Metal, Vulkan, and D3D12.

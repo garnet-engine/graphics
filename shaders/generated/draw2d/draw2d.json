@@ -13,6 +13,46 @@
       "stage": "fragment"
     },
     {
+      "name": "blendFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "displacementFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "colorMatrixFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "blurFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "toneMapFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "antialiasFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "bloomThresholdFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "bloomCompositeFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "colorLutFragment",
+      "stage": "fragment"
+    },
+    {
+      "name": "vignetteFragment",
+      "stage": "fragment"
+    },
+    {
       "name": "presentVertex",
       "stage": "vertex"
     },

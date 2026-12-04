@@ -373,7 +373,8 @@ module Garnet::Graphics
     end
   end
 
-  # GPU Screen-Space Reflections post-process pass (draw2d effect 12).
+  # GPU Screen-Space Reflections post-process pass (`ssrFragment` in
+  # `shaders/draw2d_post.slang`).
   # Reads the rendered 3D color texture as primary image and a 24-bit RGB depth
   # texture (from `Frame3D#depth_frame`) as secondary texture.
   class SSRPass < ImageEffect
@@ -390,7 +391,8 @@ module Garnet::Graphics
     end
   end
 
-  # GPU Temporal Anti-Aliasing resolve pass (draw2d effect 13).
+  # GPU Temporal Anti-Aliasing resolve pass (`taaFragment` in
+  # `shaders/draw2d_post.slang`).
   # Blends current frame (`image`) with *history* (`maskImage`) using 3x3 YCoCg
   # variance neighborhood clamping and optional Contrast Adaptive Sharpening.
   class TAAPass < ImageEffect
@@ -404,7 +406,8 @@ module Garnet::Graphics
     end
   end
 
-  # GPU Spatial Upscaler pass (draw2d effect 14): FSR1-inspired EASU edge-directed
+  # GPU Spatial Upscaler pass (`upscaleFragment`
+  # in `shaders/draw2d_post.slang`): FSR1-inspired EASU edge-directed
   # upsampling with anti-ringing clamp + RCAS contrast-adaptive sharpening.
   class UpscalerPass < ImageEffect
     getter settings : Upscaler3D
@@ -413,7 +416,8 @@ module Garnet::Graphics
     end
   end
 
-  # GPU 2D Dynamic Lighting pass (draw2d effect 15): shades a 2D scene texture
+  # GPU 2D Dynamic Lighting pass (`lighting2dFragment`
+  # in `shaders/draw2d_post.slang`): shades a 2D scene texture
   # with ambient plus up to 8 point/spot/directional `Light2D` sources and an
   # optional tangent-space normal map.
   class Lighting2DPass < ImageEffect
