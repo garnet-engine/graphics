@@ -73,6 +73,15 @@ float4 sampleImage(float2 uv) {
     return image.Sample(draw.sources.x != 0.0 ? float2(uv.x, 1.0 - uv.y) : uv);
 }
 
+// Like `sampleImage`, at the top mip level. Gathers that sample inside a
+// loop use it: an implicit-gradient Sample in a loop makes fxc unroll the
+// loop, and the 32-tap depth-of-field gather unrolled to over half the
+// pixel shader. Past about 5000 instruction slots WARP, Direct3D 12's
+// software rasterizer, returns scrambled colours for every draw2d draw.
+float4 sampleImageTop(float2 uv) {
+    return image.SampleLevel(draw.sources.x != 0.0 ? float2(uv.x, 1.0 - uv.y) : uv, 0.0);
+}
+
 float2 maskUV(float2 uv) {
     return draw.sources.y != 0.0 ? float2(uv.x, 1.0 - uv.y) : uv;
 }
@@ -345,7 +354,7 @@ float4 depthOfField(float4 c, float2 uv) {
         float sampleDepth = effectDepth(sampleUV, dSize, nearP, farP, ortho);
         float sampleCoC = circleOfConfusion(sampleDepth, focusDist, focusRange, nearRad, farRad);
         float sampleRadius = abs(sampleCoC);
-        float4 tap = premultiply(sampleImage(sampleUV), premultiplied());
+        float4 tap = premultiply(sampleImageTop(sampleUV), premultiplied());
         if (sampleDepth < centerDepth - depthEps) {
             if (sampleCoC < 0.0) {
                 float fw = smoothstep(dist - 0.5, dist + 0.5, sampleRadius);
