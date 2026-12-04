@@ -9,7 +9,8 @@
 // Bindings (descriptor set 0; Metal buffer, texture and sampler indices and
 // OpenGL texture units and uniform-block bindings equal these):
 //   0 image, 1 mask or effect input (backdrop, depth, history, LUT or normal
-//   map), 2 Draw2D, 3 vertex tint.
+//   map), 2 Draw2D, 3 vertex tint, 4 the fragment stage's own parameter
+//   block (declared beside each stage; antialiasing has none).
 //
 // Colors are premultiplied in the shader whatever the source images hold;
 // the `flags` and `sources` fields say how to read each image.
@@ -32,9 +33,8 @@ public struct Draw2D {
     // x: multiplies clip-space y (-1 when framebuffer rows run downwards
     // in NDC, as on Vulkan), y: 1 maps clip depth from [-w, w] to [0, w].
     public float4 target;
-    // Paint parameters: gradient (0 to 23) and pattern (24 to 28) for the
-    // draw path; an image effect's parameters (29 to 34, and the slots below
-    // 29 that SSR and 2D lighting document) for an effect's fragment stage.
+    // The parameters of every stage before each had its own block at
+    // binding 4. Only `draw2d_legacy.slang` reads them; they go when it does.
     public float4 g[35];
 };
 
@@ -57,6 +57,7 @@ public struct Varyings {
     [[vk::location(4)]] public float3 darkColor : COLOR1;
 };
 
+// A legacy `g` slot (see `Draw2D.g`).
 public float4 g(int index) {
     return draw.g[index];
 }

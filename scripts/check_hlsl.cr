@@ -11,7 +11,7 @@
 # A fragment pairs with the vertex entry point of its own program whose name
 # matches (`presentFragment` with `presentVertex`), else the program's first
 # one, or, when its program has none, with the vertex stage `PROGRAM_VERTICES`
-# names (`draw2dVertex` for `draw2d_post`) or `mesh3dVertex` (the
+# names (`draw2dVertex` for `draw2d_post` and `draw2d_legacy`) or `mesh3dVertex` (the
 # `Materials3D` programs).
 #
 # Set `FXC` to an `fxc.exe` path, or put one on PATH (a Visual Studio developer
@@ -24,7 +24,7 @@ PROFILES = {"vertex" => "vs_5_1", "fragment" => "ps_5_1", "compute" => "cs_5_1"}
 GENERATED      = {"FFACE", "PRIMID", "SAMPLE", "COVERAGE"}
 DEFAULT_VERTEX = "mesh3dVertex"
 # Vertex stages of programs that have only fragment stages.
-PROGRAM_VERTICES = {"draw2d_post" => "draw2dVertex"}
+PROGRAM_VERTICES = {"draw2d_post" => "draw2dVertex", "draw2d_legacy" => "draw2dVertex"}
 # The most instruction slots fxc may report for one entry point. WARP, the
 # software rasterizer the Direct3D 12 renderer and engine CI run on, returns
 # scrambled colours from pixel shaders past roughly 5000 slots: draw2dFragment

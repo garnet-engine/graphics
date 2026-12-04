@@ -127,16 +127,36 @@ module Garnet::Graphics::Shaders::Draw2D
 
   # Descriptor set 0 bindings. Metal buffer, texture and sampler indices equal these.
   BINDINGS = {
-    "image"      => 0,
-    "maskImage"  => 1,
-    "draw"       => 2,
-    "vertexTint" => 3,
+    "paint"          => 4,
+    "blend"          => 4,
+    "displacement"   => 4,
+    "colorMatrix"    => 4,
+    "blur"           => 4,
+    "toneMap"        => 4,
+    "bloomThreshold" => 4,
+    "bloomComposite" => 4,
+    "colorLut"       => 4,
+    "vignette"       => 4,
+    "image"          => 0,
+    "maskImage"      => 1,
+    "draw"           => 2,
+    "vertexTint"     => 3,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
   # signature descriptor range type (:cbv for `b`, :srv for `t`, :sampler for
   # `s` registers). A register equals its binding and a space its descriptor set.
   HLSL_REGISTERS = [
+    {"paint", :cbv, 4, 0},
+    {"blend", :cbv, 4, 0},
+    {"displacement", :cbv, 4, 0},
+    {"colorMatrix", :cbv, 4, 0},
+    {"blur", :cbv, 4, 0},
+    {"toneMap", :cbv, 4, 0},
+    {"bloomThreshold", :cbv, 4, 0},
+    {"bloomComposite", :cbv, 4, 0},
+    {"colorLut", :cbv, 4, 0},
+    {"vignette", :cbv, 4, 0},
     {"image", :srv, 0, 0},
     {"image", :sampler, 0, 0},
     {"maskImage", :srv, 1, 0},
@@ -149,8 +169,512 @@ module Garnet::Graphics::Shaders::Draw2D
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each
   # block `garnet_block<binding>` and each combined sampler `garnet_sampler<binding>`.
   GL_BLOCKS = {
-    "draw" => "garnet_block2",
+    "draw"           => "garnet_block2",
+    "paint"          => "garnet_block4",
+    "blend"          => "garnet_block4",
+    "displacement"   => "garnet_block4",
+    "colorMatrix"    => "garnet_block4",
+    "blur"           => "garnet_block4",
+    "toneMap"        => "garnet_block4",
+    "bloomThreshold" => "garnet_block4",
+    "bloomComposite" => "garnet_block4",
+    "colorLut"       => "garnet_block4",
+    "vignette"       => "garnet_block4",
   }
+
+  # Packs `Draw2DPaint` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct Draw2DPaint
+    SIZE = 464
+
+    FIELDS = [
+      Field.new("gradient", "float4", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("geometry", "float4", 16, nil, {} of String => Array(Float64 | String)),
+      Field.new("gradientRows", "float4", 32, 2, {} of String => Array(Float64 | String)),
+      Field.new("stops", "float4", 64, 16, {} of String => Array(Float64 | String)),
+      Field.new("offsets", "float4", 320, 4, {} of String => Array(Float64 | String)),
+      Field.new("pattern", "float4", 384, nil, {} of String => Array(Float64 | String)),
+      Field.new("patternRows", "float4", 400, 2, {} of String => Array(Float64 | String)),
+      Field.new("patternSource", "float4", 432, nil, {} of String => Array(Float64 | String)),
+      Field.new("patternTexture", "float4", 448, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `gradient` (float4).
+    def gradient=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(0, value, 4)
+      value
+    end
+
+    # Sets `geometry` (float4).
+    def geometry=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(16, value, 4)
+      value
+    end
+
+    # Sets element *index* of `gradientRows` (float4[2]).
+    def set_gradient_rows(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("gradientRows index #{index} outside 0...2") unless 0 <= index < 2
+      write_vector(32 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `gradientRows` and zeroes the rest.
+    def gradient_rows=(values : Indexable) : Indexable
+      raise ArgumentError.new("gradientRows holds 2 elements, not #{values.size}") if values.size > 2
+      @bytes[32, 32].fill(0_u8)
+      values.each_with_index { |value, index| set_gradient_rows(index, value) }
+      values
+    end
+
+    # Sets element *index* of `stops` (float4[16]).
+    def set_stops(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("stops index #{index} outside 0...16") unless 0 <= index < 16
+      write_vector(64 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `stops` and zeroes the rest.
+    def stops=(values : Indexable) : Indexable
+      raise ArgumentError.new("stops holds 16 elements, not #{values.size}") if values.size > 16
+      @bytes[64, 256].fill(0_u8)
+      values.each_with_index { |value, index| set_stops(index, value) }
+      values
+    end
+
+    # Sets element *index* of `offsets` (float4[4]).
+    def set_offsets(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("offsets index #{index} outside 0...4") unless 0 <= index < 4
+      write_vector(320 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `offsets` and zeroes the rest.
+    def offsets=(values : Indexable) : Indexable
+      raise ArgumentError.new("offsets holds 4 elements, not #{values.size}") if values.size > 4
+      @bytes[320, 64].fill(0_u8)
+      values.each_with_index { |value, index| set_offsets(index, value) }
+      values
+    end
+
+    # Sets `pattern` (float4).
+    def pattern=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(384, value, 4)
+      value
+    end
+
+    # Sets element *index* of `patternRows` (float4[2]).
+    def set_pattern_rows(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("patternRows index #{index} outside 0...2") unless 0 <= index < 2
+      write_vector(400 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `patternRows` and zeroes the rest.
+    def pattern_rows=(values : Indexable) : Indexable
+      raise ArgumentError.new("patternRows holds 2 elements, not #{values.size}") if values.size > 2
+      @bytes[400, 32].fill(0_u8)
+      values.each_with_index { |value, index| set_pattern_rows(index, value) }
+      values
+    end
+
+    # Sets `patternSource` (float4).
+    def pattern_source=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(432, value, 4)
+      value
+    end
+
+    # Sets `patternTexture` (float4).
+    def pattern_texture=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(448, value, 4)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `BlendParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct BlendParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("mode", "float", 0, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `mode` (float).
+    def mode=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `DisplacementParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct DisplacementParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("red", "float2", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("green", "float2", 8, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `red` (float2).
+    def red=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(0, value, 2)
+      value
+    end
+
+    # Sets `green` (float2).
+    def green=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(8, value, 2)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `ColorMatrixParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct ColorMatrixParams
+    SIZE = 80
+
+    FIELDS = [
+      Field.new("coefficients", "float4", 0, 5, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets element *index* of `coefficients` (float4[5]).
+    def set_coefficients(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("coefficients index #{index} outside 0...5") unless 0 <= index < 5
+      write_vector(0 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `coefficients` and zeroes the rest.
+    def coefficients=(values : Indexable) : Indexable
+      raise ArgumentError.new("coefficients holds 5 elements, not #{values.size}") if values.size > 5
+      @bytes[0, 80].fill(0_u8)
+      values.each_with_index { |value, index| set_coefficients(index, value) }
+      values
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `BlurParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct BlurParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("sigma", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("horizontal", "float", 4, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `sigma` (float).
+    def sigma=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `horizontal` (float).
+    def horizontal=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `ToneMapParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct ToneMapParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("exposure", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("curve", "float", 4, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `exposure` (float).
+    def exposure=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `curve` (float).
+    def curve=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `BloomThresholdParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct BloomThresholdParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("threshold", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("knee", "float", 4, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `threshold` (float).
+    def threshold=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `knee` (float).
+    def knee=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `BloomCompositeParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct BloomCompositeParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("intensity", "float", 0, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `intensity` (float).
+    def intensity=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `ColorLutParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct ColorLutParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("size", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("intensity", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("srgbInput", "float", 8, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `size` (float).
+    def size=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `intensity` (float).
+    def intensity=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    # Sets `srgbInput` (float).
+    def srgb_input=(value : Float32) : Float32
+      put(8, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `VignetteParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct VignetteParams
+    SIZE = 32
+
+    FIELDS = [
+      Field.new("color", "float3", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("intensity", "float", 12, nil, {} of String => Array(Float64 | String)),
+      Field.new("smoothness", "float", 16, nil, {} of String => Array(Float64 | String)),
+      Field.new("roundness", "float", 20, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `color` (float3).
+    def color=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(0, value, 3)
+      value
+    end
+
+    # Sets `intensity` (float).
+    def intensity=(value : Float32) : Float32
+      put(12, value)
+      value
+    end
+
+    # Sets `smoothness` (float).
+    def smoothness=(value : Float32) : Float32
+      put(16, value)
+      value
+    end
+
+    # Sets `roundness` (float).
+    def roundness=(value : Float32) : Float32
+      put(20, value)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
 
   # Packs `Draw2D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw2D
