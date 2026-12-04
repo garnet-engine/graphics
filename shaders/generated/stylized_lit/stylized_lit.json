@@ -71,6 +71,12 @@
       "kind": "sampler2d",
       "set": 0,
       "binding": 8
+    },
+    {
+      "name": "lightmapImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 10
     }
   ],
   "gl_blocks": {
@@ -206,6 +212,20 @@
         "register": "s8",
         "index": 8,
         "space": 0
+      },
+      {
+        "name": "lightmapImage",
+        "kind": "srv",
+        "register": "t10",
+        "index": 10,
+        "space": 0
+      },
+      {
+        "name": "lightmapImage",
+        "kind": "sampler",
+        "register": "s10",
+        "index": 10,
+        "space": 0
       }
     ]
   },
@@ -270,7 +290,7 @@
     },
     {
       "name": "Draw3D",
-      "size": 12272,
+      "size": 12304,
       "fields": [
         {
           "name": "viewProjection",
@@ -431,6 +451,18 @@
           "size": 32,
           "count": 2,
           "stride": 16
+        },
+        {
+          "name": "lightmap",
+          "type": "float4",
+          "offset": 12272,
+          "size": 16
+        },
+        {
+          "name": "lightmapRect",
+          "type": "float4",
+          "offset": 12288,
+          "size": 16
         }
       ]
     }

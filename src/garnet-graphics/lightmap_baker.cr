@@ -4,6 +4,9 @@ require "./mesh3d"
 require "./environment3d"
 require "./image"
 require "./gi_probes"
+require "./lightmap_uv"
+require "./ktx2"
+require "./texture_decoders"
 
 module Garnet::Graphics
   # Triangle input for offline lightmap and probe baking (world space + lightmap UV2).
@@ -259,6 +262,12 @@ module Garnet::Graphics
   end
 
   # Offline lightmap baking settings.
+  #
+  # With *direct* (the default) texels hold the lights' direct light as well
+  # as their bounced light, for scenes that drop those lights at runtime.
+  # Without it they hold only bounced light (and *ambient*), for lights that
+  # stay in the scene and light surfaces directly every frame. *padding* is
+  # the gap in texels between instances (and generated charts) in an atlas.
   struct LightmapSettings
     getter width : Int32
     getter height : Int32
@@ -267,6 +276,8 @@ module Garnet::Graphics
     getter ambient : Tuple(Float32, Float32, Float32)
     getter seed : UInt64
     getter denoise_passes : Int32
+    getter? direct : Bool
+    getter padding : Int32
 
     def initialize(
       @width : Int32 = 64,
@@ -276,10 +287,14 @@ module Garnet::Graphics
       @ambient : Tuple(Float32, Float32, Float32) = {0.05_f32, 0.05_f32, 0.06_f32},
       @seed : UInt64 = 0x9E3779B97F4A7C15_u64,
       @denoise_passes : Int32 = 1,
+      *,
+      @direct : Bool = true,
+      @padding : Int32 = 2,
     )
       raise ArgumentError.new("Lightmap dimensions must be positive") unless @width > 0 && @height > 0
       raise ArgumentError.new("Bounces must be nonnegative") unless @bounces >= 0
       raise ArgumentError.new("samples_per_texel must be positive") unless @samples_per_texel > 0
+      raise ArgumentError.new("Lightmap padding must be nonnegative") unless @padding >= 0
     end
   end
 
@@ -315,6 +330,28 @@ module Garnet::Graphics
         pixels[idx * 4 + 3] = 255_u8
       end
       Image.new(@width, @height, pixels)
+    end
+
+    # The linear texels as half-float RGBA (`TextureFormat::RGBA16F`, alpha
+    # 1), top row first, for `#to_texture` or a `.ktx2` lightmap asset.
+    def to_texture_data : TextureData
+      texels = Array(Float32).new(@width * @height * 4) do |index|
+        channel = index % 4
+        channel == 3 ? 1_f32 : @rgb[(index // 4) * 3 + channel]
+      end
+      TextureData.new(TextureFormat::RGBA16F, @width, @height, [HalfFloat.pack(texels)], color_space: ColorSpace::Linear)
+    end
+
+    # Writes the lightmap as a KTX 2.0 file of half floats.
+    def write_ktx2(io : IO) : Nil
+      KTX2.write(io, to_texture_data)
+    end
+
+    # The lightmap as a linear half-float texture for `Lightmap3D`.
+    def to_texture : Texture
+      io = IO::Memory.new
+      KTX2.write(io, to_texture_data, KTX2::Supercompression::None)
+      Texture.load(Content::MemorySource.new(io.to_slice), KTX2Decoder.new)
     end
 
     private def tone_byte(linear : Float32) : UInt8
@@ -369,6 +406,7 @@ module Garnet::Graphics
       albedo : Tuple(Float32, Float32, Float32),
       emissive : Tuple(Float32, Float32, Float32),
       target : Array(BakeTriangle),
+      rect : StaticArray(Float32, 4) = StaticArray[1_f32, 1_f32, 0_f32, 0_f32],
     ) : Nil
       uv_stream = mesh.uv_set(1) || mesh.uvs
       positions = mesh.positions
@@ -387,11 +425,15 @@ module Garnet::Graphics
         n0 = normals ? transform_normal(transform, read_vec3(normals, i0)) : face_n
         n1 = normals ? transform_normal(transform, read_vec3(normals, i1)) : face_n
         n2 = normals ? transform_normal(transform, read_vec3(normals, i2)) : face_n
-        uv0 = uv_stream ? read_vec2(uv_stream, i0) : Garnet::Math::Vec2.zero
-        uv1 = uv_stream ? read_vec2(uv_stream, i1) : Garnet::Math::Vec2.new(1_f32, 0_f32)
-        uv2 = uv_stream ? read_vec2(uv_stream, i2) : Garnet::Math::Vec2.new(0_f32, 1_f32)
+        uv0 = atlas_uv(uv_stream ? read_vec2(uv_stream, i0) : Garnet::Math::Vec2.zero, rect)
+        uv1 = atlas_uv(uv_stream ? read_vec2(uv_stream, i1) : Garnet::Math::Vec2.new(1_f32, 0_f32), rect)
+        uv2 = atlas_uv(uv_stream ? read_vec2(uv_stream, i2) : Garnet::Math::Vec2.new(0_f32, 1_f32), rect)
         target << BakeTriangle.new(p0, p1, p2, n0, n1, n2, uv0, uv1, uv2, albedo, emissive)
       end
+    end
+
+    private def self.atlas_uv(uv : Garnet::Math::Vec2, rect : StaticArray(Float32, 4)) : Garnet::Math::Vec2
+      Garnet::Math::Vec2.new(uv.x * rect[0] + rect[2], uv.y * rect[1] + rect[3])
     end
 
     private def self.read_vec3(stream : Stream(Float32), vertex : Int32) : Garnet::Math::Vec3
@@ -454,7 +496,7 @@ module Garnet::Graphics
       (width * height).times do |idx|
         sample = samples[idx]
         next unless sample
-        dr, dg, db = direct_irradiance(sample.pos, sample.normal, lights)
+        dr, dg, db = settings.direct? ? direct_irradiance(sample.pos, sample.normal, lights) : {0_f32, 0_f32, 0_f32}
         ir, ig, ib = if settings.bounces > 0
                        indirect_irradiance(sample.pos, sample.normal, lights, settings, idx.to_u64)
                      else
@@ -626,6 +668,102 @@ module Garnet::Graphics
         end
       end
       {sr, sg, sb, wsum}
+    end
+  end
+
+  # One mesh placed in a scene to bake: its world *transform*, diffuse
+  # *albedo* and *emissive* light. Its mesh's UV set 1 lays out its
+  # lightmap; `LightmapBaker.bake_instances` generates one where the mesh
+  # has none (see `LightmapUV`).
+  record LightmapInstance, mesh : Mesh3D, transform : Garnet::Math::Mat4 = Garnet::Math::Mat4.identity,
+    albedo : Tuple(Float32, Float32, Float32) = {0.8_f32, 0.8_f32, 0.8_f32},
+    emissive : Tuple(Float32, Float32, Float32) = {0_f32, 0_f32, 0_f32}
+
+  # A baked lightmap atlas: the lit texels, each instance's rectangle in the
+  # atlas and the mesh to draw each instance with (its own, or a copy with
+  # generated lightmap UVs).
+  #
+  # ```
+  # bake = Graphics::LightmapBaker.bake_instances(instances, lights, Graphics::LightmapSettings.new(width: 512, height: 512))
+  # instances.each_index do |index|
+  #   material = base_material.with_lightmap(bake.lightmap(index))
+  #   frame.draw(Graphics::Draw3D.new(bake.meshes[index], instances[index].transform, material: material))
+  # end
+  # ```
+  class LightmapBake
+    getter result : LightmapResult
+    # Per instance: scale u, scale v, offset u, offset v into the atlas.
+    getter rects : Array(StaticArray(Float32, 4))
+    # Per instance, the mesh whose UV set 1 the rectangle maps.
+    getter meshes : Array(Mesh3D)
+    @texture : Texture?
+
+    def initialize(@result, @rects, @meshes)
+    end
+
+    # The atlas as a linear half-float texture, made once.
+    def texture : Texture
+      @texture ||= result.to_texture
+    end
+
+    # The `Lightmap3D` that lights instance *index*.
+    def lightmap(index : Int32, intensity : Number = 1) : Lightmap3D
+      Lightmap3D.new(texture, scale_offset: rects[index], intensity: intensity)
+    end
+  end
+
+  class LightmapBaker
+    # Bakes *instances* into one lightmap atlas of `settings.width` by
+    # `settings.height` texels.
+    #
+    # Each instance gets a rectangle sized by its world-space surface area,
+    # so texel density is even across the scene, with `settings.padding`
+    # texels between rectangles. Meshes without UV set 1 get generated
+    # lightmap UVs (`Mesh3D#with_lightmap_uvs`), once per distinct mesh;
+    # draw each instance with `LightmapBake#meshes`. Lights are shadowed by
+    # and bounce off every instance.
+    def self.bake_instances(instances : Indexable(LightmapInstance), lights : Indexable(Light3D),
+                            settings : LightmapSettings = LightmapSettings.new) : LightmapBake
+      raise ArgumentError.new("Nothing to bake") if instances.empty?
+      resolution = {settings.width, settings.height}.min
+      generated = [] of Tuple(Mesh3D, Mesh3D)
+      meshes = instances.map do |instance|
+        mesh = instance.mesh
+        found = generated.find { |(original, _)| original.positions.same?(mesh.positions) && original.indices.same?(mesh.indices) }
+        if found
+          found[1]
+        else
+          laid_out = mesh.with_lightmap_uvs(resolution: resolution, padding: settings.padding)
+          generated << {mesh, laid_out}
+          laid_out
+        end
+      end
+      sides = instances.map_with_index do |instance, index|
+        side = ::Math.sqrt({surface_area(meshes[index], instance.transform), 1e-12}.max)
+        {side, side}
+      end
+      scale, places = ShelfPack.fit(sides, settings.padding.to_f64 / resolution)
+      rects = places.map_with_index do |(u, v), index|
+        size = (sides[index][0] * scale).to_f32
+        StaticArray[size, size, u.to_f32, v.to_f32]
+      end
+      triangles = [] of BakeTriangle
+      instances.each_with_index do |instance, index|
+        extract_mesh_triangles(meshes[index], instance.transform, instance.albedo, instance.emissive, triangles, rects[index])
+      end
+      LightmapBake.new(new(triangles).bake(lights, settings), rects, meshes.to_a)
+    end
+
+    # World-space area of *mesh* under *transform*.
+    def self.surface_area(mesh : Mesh3D, transform : Garnet::Math::Mat4) : Float64
+      positions = mesh.positions
+      indices = mesh.indices
+      (indices.size // 3).times.sum(0.0) do |triangle|
+        a = transform_point(transform, read_vec3(positions, indices[triangle * 3].to_i))
+        b = transform_point(transform, read_vec3(positions, indices[triangle * 3 + 1].to_i))
+        c = transform_point(transform, read_vec3(positions, indices[triangle * 3 + 2].to_i))
+        (b - a).cross(c - a).length.to_f64 / 2
+      end
     end
   end
 end

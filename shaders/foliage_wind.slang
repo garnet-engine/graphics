@@ -63,7 +63,7 @@ float4 foliageWindFragment(Varyings input) : SV_Target {
     }
     float3 N = length(input.worldNormal) > 1e-4 ? normalize(input.worldNormal) : float3(0.0, 1.0, 0.0);
     float3 V = normalize(garnetEyePosition() - worldPosition);
-    float3 lit = albedo * garnetAmbient();
+    float3 lit = albedo * garnetIndirect(input);
     int count = garnetLightCount();
     bool shadowed = false;
     for (int i = 0; i < 8; i++) {

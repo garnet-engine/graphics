@@ -89,7 +89,7 @@ float4 terrainSplatFragment(Varyings input) : SV_Target {
     }
 
     float3 V = normalize(garnetEyePosition() - worldPosition);
-    float3 amb = garnetAmbient();
+    float3 amb = garnetIndirect(input);
     float3 skyFill = amb * float3(0.82, 0.96, 1.18);
     float3 groundBounce = amb * float3(1.02, 0.90, 0.74) * 0.75;
     float3 hemiAmb = lerp(groundBounce, skyFill, N.y * 0.5 + 0.5) * microShadow;

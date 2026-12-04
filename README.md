@@ -409,7 +409,42 @@ ao = Graphics::MaterialMap3D.new(baked_occlusion, uv_set: 1)
 material = Graphics::Material3D.new(texture: albedo, physical: Graphics::PhysicalMaterial3D.new(occlusion_map: ao))
 ```
 
-A material that asks for a set the mesh lacks samples set 0. `with_positions` returns the mesh with new positions (and
+A material that asks for a set the mesh lacks samples set 0.
+
+### Lightmaps
+
+`Material3D#lightmap` (a `Lightmap3D`) lights a surface with baked
+irradiance from a linear texture. The lightmap replaces the frame's ambient
+light and diffuse probe for that surface in the built-in program and in
+every bundled custom program that lights through `garnetIndirect`. It is
+sampled from UV set 1 by default (`uv_set:`), through a scale and offset
+(`scale_offset:`) into a shared atlas. Real-time lights still add their
+direct light on top.
+
+Lightmap UVs must not overlap. A model can bring its own: glTF
+`TEXCOORD_1`, unwrapped in the modelling tool, which is the import
+requirement for skinned meshes and for anything you want laid out by hand.
+Any other mesh gets a generated layout. `Mesh3D#with_lightmap_uvs` (see
+`LightmapUV`) groups triangles into charts by the axis they face, projects
+each chart flat, packs the charts with padding and splits vertices on chart
+borders. `LightmapBaker.bake_instances` does this for each distinct mesh,
+packs one rectangle per instance by surface area, bakes the atlas and hands
+back what to draw:
+
+```crystal
+instances = [Graphics::LightmapInstance.new(floor), Graphics::LightmapInstance.new(crate, crate_transform)]
+bake = Graphics::LightmapBaker.bake_instances(instances, lights, Graphics::LightmapSettings.new(width: 512, height: 512, direct: false))
+bake.result.write_ktx2(File.open("level.lightmap.ktx2", "w")) # an RGBA16F asset
+instances.each_index do |index|
+  material = base_material.with_lightmap(bake.lightmap(index))
+  frame.draw(Graphics::Draw3D.new(bake.meshes[index], instances[index].transform, material: material))
+end
+```
+
+Bake with `direct: false` for lights that stay in the frame, so they don't
+count twice. A lightmapped draw needs UVs (set 0 or 1).
+
+`with_positions` returns the mesh with new positions (and
 normals) and keeps every other stream, which is what CPU skinning and morphs
 use.
 `Material3D` defines linear tint, an optional texture/atlas region, sampling

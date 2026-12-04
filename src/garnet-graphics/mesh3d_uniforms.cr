@@ -43,10 +43,11 @@ module Garnet::Graphics
     # distance; *scene_depth_params* is 1 / target size, the soft depth
     # distance and the NDC y sign of window coordinates. *uv_sets* is how
     # many UV sets the renderer bound (vertex inputs 1 and 6-8); by default
-    # one when *uvs*, otherwise none.
+    # one when *uvs*, otherwise none. *lightmap_bottom_up* says the renderer
+    # stores the material's lightmap with its rows bottom-up.
     def draw(batch : DrawBatch3D, *, uvs : Bool, uv_sets : Int32? = nil, normals : Bool, colors : Bool, premultiplied : Bool,
              base_bottom_up : Bool, map_flags : Indexable(Float32), outline : Indexable(Float32),
-             scene_depth_params : Indexable(Float32)) : Bytes
+             scene_depth_params : Indexable(Float32), lightmap_bottom_up : Bool = false) : Bytes
       draw = batch.draw
       material = draw.material
       batch.each_transform { |matrix, index| block.set_models(index, matrix) }
@@ -67,6 +68,13 @@ module Garnet::Graphics
       # Each present map's flag also carries its UV set: +-(1 + set).
       map_sets = material.physical_uv_sets
       block.map_flags = StaticArray(Float32, 4).new { |index| map_flags[index] * (1_f32 + map_sets[index]) }
+      if lightmap = material.lightmap
+        block.lightmap = StaticArray[(lightmap_bottom_up ? -1_f32 : 1_f32) * (1 + lightmap.uv_set), lightmap.intensity, 0_f32, 0_f32]
+        block.lightmap_rect = lightmap.scale_offset
+      else
+        block.lightmap = StaticArray(Float32, 4).new(0_f32)
+        block.lightmap_rect = StaticArray[1_f32, 1_f32, 0_f32, 0_f32]
+      end
       block.outline = outline
       block.scene_depth_params = scene_depth_params
       skin.try &.each_matrix { |matrix, index| block.set_joints(index, matrix) }

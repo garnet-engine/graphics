@@ -35,7 +35,7 @@ float4 litSpriteFragment(Varyings input) : SV_Target {
     float3 N = normalize(V * sqrt(max(1.0 - cylX * cylX, 0.15)) + right * cylX + float3(0.0, 0.25, 0.0));
 
     float wrapAmt = max(parameters.wrapAmount, 0.35);
-    float3 lit = albedo * (garnetAmbient() * 1.15);
+    float3 lit = albedo * (garnetIndirect(input) * 1.15);
     int count = garnetLightCount();
     bool shadowed = false;
     for (int i = 0; i < 8; i++) {
