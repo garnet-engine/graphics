@@ -543,6 +543,12 @@ timestamp timings where supported. Setting `GARNET_RENDER_DUMP=passes.json`
 automatically records and atomically writes the latest frame's JSON dump to
 that path.
 
+Recording doesn't allocate once the profiler's buffers have grown to a
+frame's passes, so profiling builds measure the game's allocations, not the
+profiler's. Read the latest frame with `latest_frame`, `each_latest_pass`,
+`latest_cpu_milliseconds` and `latest_gpu_milliseconds`, which don't
+allocate; `latest` builds a `FrameDump` copy on demand.
+
 ### Custom fragment programs
 
 A custom `Fragment3D` replaces a material's fragment stage and keeps its

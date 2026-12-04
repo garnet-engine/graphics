@@ -601,7 +601,7 @@ module Garnet::Graphics
       profiler = @__frame_profiler
       return yield unless profiler && profiler.recording?
       name = FrameProfiler.pass_name_for_3d(frame, @__pass_hint)
-      draws, instances, triangles = FrameProfiler.stats_for_3d(frame)
+      draws, instances, triangles = profiler.stats_3d(frame)
       started = Time.instant
       result = yield
       elapsed_ms = (Time.instant - started).total_milliseconds
