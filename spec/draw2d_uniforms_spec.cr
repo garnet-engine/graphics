@@ -80,12 +80,61 @@ describe G2D::Draw2DUniforms do
   it "binds the same slots on every backend and builds every target" do
     Draw2DShaders::BINDINGS.should eq({"image" => 0, "maskImage" => 1, "draw" => 2, "vertexTint" => 3})
     Draw2DShaders::GL_BLOCKS.should eq({"draw" => "garnet_block2"})
-    Draw2DShaders::ENTRIES.map(&.name).should eq(["draw2dVertex", "draw2dFragment", "presentVertex", "presentFragment"])
-    Draw2DShaders::ENTRIES.each do |entry|
+    G2D::Shaders::Draw2DPost::BINDINGS.should eq(Draw2DShaders::BINDINGS)
+    G2D::Shaders::Draw2DPost::HLSL_REGISTERS.should eq(Draw2DShaders::HLSL_REGISTERS)
+    G2D::Shaders::Draw2DPost::GL_BLOCKS.should eq(Draw2DShaders::GL_BLOCKS)
+    G2D::Shaders::Draw2DPost::Draw2D::FIELDS.map { |field| {field.name, field.type, field.offset, field.count} }
+      .should eq(Draw2DShaders::Draw2D::FIELDS.map { |field| {field.name, field.type, field.offset, field.count} })
+    Draw2DShaders::ENTRIES.map(&.name).should eq(["draw2dVertex", "draw2dFragment", "blendFragment", "displacementFragment",
+                                                  "colorMatrixFragment", "blurFragment", "toneMapFragment", "antialiasFragment",
+                                                  "bloomThresholdFragment", "bloomCompositeFragment", "colorLutFragment",
+                                                  "vignetteFragment", "presentVertex", "presentFragment"])
+    G2D::Shaders::Draw2DPost::ENTRIES.map(&.name).should eq(["depthOfFieldFragment", "ssrFragment", "taaFragment",
+                                                             "upscaleFragment", "lighting2dFragment"])
+    entries = Draw2DShaders::ENTRIES.map(&.as(G2D::Draw2DEntry)) + G2D::Shaders::Draw2DPost::ENTRIES.map(&.as(G2D::Draw2DEntry))
+    entries.each do |entry|
       entry.spirv.should_not be_empty
       entry.metal.should contain(entry.metal_function)
       entry.glsl.should start_with("#version 330")
       entry.essl.should start_with("#version 300 es")
     end
+  end
+
+  it "rejects gradient and pattern paints on image effects" do
+    stops = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(1, Garnet::Color::BLACK)]
+    material = white_material(gradient: G2D::LinearGradient.new(0, 0, 10, 0, stops), effect: G2D::Antialias.new)
+    expect_raises(ArgumentError, /cannot have a gradient or pattern/) do
+      G2D::Draw2DUniforms.new.paint(material)
+    end
+  end
+end
+
+describe G2D::Draw2DFragment do
+  it "picks the fragment stage that draws each material" do
+    texture = G2D::Drawing.white
+    G2D::Draw2DFragment.for(white_material).should eq(G2D::Draw2DFragment::Draw)
+    G2D::Draw2DFragment.for(white_material(effect: G2D::Antialias.new)).should eq(G2D::Draw2DFragment::Antialias)
+    G2D::Draw2DFragment.for(white_material(effect: G2D::BlurPass.new(2_f32, true))).should eq(G2D::Draw2DFragment::Blur)
+    G2D::Draw2DFragment.for(white_material(effect: G2D::BloomCombinePass.new(texture, 1_f32))).should eq(G2D::Draw2DFragment::BloomComposite)
+    G2D::Draw2DFragment.for(white_material(effect: G2D::UpscalerPass.new)).should eq(G2D::Draw2DFragment::Upscale)
+    expect_raises(ArgumentError, /Unsupported material effect/) do
+      G2D::Draw2DFragment.for(white_material(effect: G2D::GaussianBlur.new(2)))
+    end
+  end
+
+  it "numbers each stage as Draw2DUniforms numbers its effect" do
+    uniforms = G2D::Draw2DUniforms.new
+    {G2D::BlurPass.new(2_f32, true), G2D::Antialias.new, G2D::ToneMap.new, G2D::UpscalerPass.new}.each do |effect|
+      material = white_material(effect: effect)
+      uniforms.paint(material)[116].should eq(G2D::Draw2DFragment.for(material).value.to_f32)
+    end
+  end
+
+  it "has an entry point for every stage, all fragment stages" do
+    entries = G2D::Draw2DFragment.values.map(&.entry)
+    entries.map(&.name).uniq!.size.should eq(G2D::Draw2DFragment.values.size)
+    entries.all?(&.stage.==(:fragment)).should be_true
+    G2D::Draw2DFragment::Draw.entry.should eq(Draw2DShaders::DRAW2D_FRAGMENT)
+    G2D::Draw2DFragment::SSR.entry.name.should eq("ssrFragment")
   end
 end

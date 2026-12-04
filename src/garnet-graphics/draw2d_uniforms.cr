@@ -2,10 +2,11 @@ require "./shaders/draw2d"
 
 module Garnet::Graphics
   # Packs the per-draw `Shaders::Draw2D::Draw2D` uniform block of the 2D
-  # pipeline (`shaders/draw2d.slang`) that every renderer uploads for each
-  # `Draw`. Create one per renderer with its clip-space conventions, then
-  # call `#draw` for each draw and upload the bytes it returns before the
-  # next call.
+  # pipeline (`shaders/draw2d.slang` and `shaders/draw2d_post.slang`) that
+  # every renderer uploads for each `Draw`. Create one per renderer with its
+  # clip-space conventions, then call `#draw` for each draw and upload the
+  # bytes it returns before the next call. Every 2D fragment stage reads this
+  # block; `Draw2DFragment.for` picks the stage that draws a material.
   class Draw2DUniforms
     # Paint parameters: 35 vectors of four floats.
     PAINT_SIZE = 140
@@ -52,8 +53,15 @@ module Garnet::Graphics
     # The paint parameters of *material*: metadata, geometry, two affine
     # rows, sixteen straight colors and packed stop offsets for a gradient
     # (0 to 95), then the image pattern (96 to 115) and the image effect
-    # (116 to 139). See `shaders/draw2d.slang` for each field.
+    # (116 to 139, and the slots below 116 that SSR and 2D lighting use). See
+    # `shaders/draw2d.slang` and `shaders/draw2d_post.slang` for each field.
+    #
+    # Raises `ArgumentError` for an effect with a gradient or pattern paint:
+    # an effect's fragment stage draws neither.
     def paint(material : Material) : Array(Float32)
+      if material.effect && (material.gradient || material.pattern)
+        raise ArgumentError.new("Image effects cannot have a gradient or pattern paint")
+      end
       data = @paint
       data.fill(0_f32)
       gradient(data, material.gradient)

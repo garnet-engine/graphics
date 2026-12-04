@@ -26,6 +26,86 @@ module Garnet::Graphics::Shaders::Draw2D
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/draw2dFragment.glsl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/draw2dFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/draw2dFragment.hlsl") }})
+  BLEND_FRAGMENT = Entry.new("blendFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blendFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blendFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blendFragment.ios.metal") }},
+    "blendFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blendFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blendFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blendFragment.hlsl") }})
+  DISPLACEMENT_FRAGMENT = Entry.new("displacementFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/displacementFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/displacementFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/displacementFragment.ios.metal") }},
+    "displacementFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/displacementFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/displacementFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/displacementFragment.hlsl") }})
+  COLOR_MATRIX_FRAGMENT = Entry.new("colorMatrixFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorMatrixFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorMatrixFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorMatrixFragment.ios.metal") }},
+    "colorMatrixFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorMatrixFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorMatrixFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorMatrixFragment.hlsl") }})
+  BLUR_FRAGMENT = Entry.new("blurFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blurFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blurFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blurFragment.ios.metal") }},
+    "blurFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blurFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blurFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/blurFragment.hlsl") }})
+  TONE_MAP_FRAGMENT = Entry.new("toneMapFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/toneMapFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/toneMapFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/toneMapFragment.ios.metal") }},
+    "toneMapFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/toneMapFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/toneMapFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/toneMapFragment.hlsl") }})
+  ANTIALIAS_FRAGMENT = Entry.new("antialiasFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/antialiasFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/antialiasFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/antialiasFragment.ios.metal") }},
+    "antialiasFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/antialiasFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/antialiasFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/antialiasFragment.hlsl") }})
+  BLOOM_THRESHOLD_FRAGMENT = Entry.new("bloomThresholdFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomThresholdFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomThresholdFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomThresholdFragment.ios.metal") }},
+    "bloomThresholdFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomThresholdFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomThresholdFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomThresholdFragment.hlsl") }})
+  BLOOM_COMPOSITE_FRAGMENT = Entry.new("bloomCompositeFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomCompositeFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomCompositeFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomCompositeFragment.ios.metal") }},
+    "bloomCompositeFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomCompositeFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomCompositeFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/bloomCompositeFragment.hlsl") }})
+  COLOR_LUT_FRAGMENT = Entry.new("colorLutFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorLutFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorLutFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorLutFragment.ios.metal") }},
+    "colorLutFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorLutFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorLutFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorLutFragment.hlsl") }})
+  VIGNETTE_FRAGMENT = Entry.new("vignetteFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.ios.metal") }},
+    "vignetteFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/vignetteFragment.hlsl") }})
   PRESENT_VERTEX = Entry.new("presentVertex", :vertex,
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentVertex.spv") }}.to_slice,
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentVertex.metal") }},
@@ -43,7 +123,7 @@ module Garnet::Graphics::Shaders::Draw2D
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentFragment.hlsl") }})
 
-  ENTRIES = [DRAW2D_VERTEX, DRAW2D_FRAGMENT, PRESENT_VERTEX, PRESENT_FRAGMENT]
+  ENTRIES = [DRAW2D_VERTEX, DRAW2D_FRAGMENT, BLEND_FRAGMENT, DISPLACEMENT_FRAGMENT, COLOR_MATRIX_FRAGMENT, BLUR_FRAGMENT, TONE_MAP_FRAGMENT, ANTIALIAS_FRAGMENT, BLOOM_THRESHOLD_FRAGMENT, BLOOM_COMPOSITE_FRAGMENT, COLOR_LUT_FRAGMENT, VIGNETTE_FRAGMENT, PRESENT_VERTEX, PRESENT_FRAGMENT]
 
   # Descriptor set 0 bindings. Metal buffer, texture and sampler indices equal these.
   BINDINGS = {
