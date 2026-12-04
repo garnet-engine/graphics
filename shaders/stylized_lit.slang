@@ -112,7 +112,7 @@ float4 stylizedLitFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Tar
     if (isFoliageCard) N = normalize(lerp(N, float3(0.0, 1.0, 0.0), 0.65));
 
     // Hemisphere cool-sky / warm-bounce ambient fill (avoids flat washed-out shade).
-    float3 amb = garnetAmbient();
+    float3 amb = garnetIndirect(input);
     float3 skyFill = amb * float3(0.82, 0.96, 1.18);
     float3 groundBounce = amb * float3(1.02, 0.90, 0.74) * 0.75;
     float3 hemiAmb = lerp(groundBounce, skyFill, N.y * 0.5 + 0.5) * heightAO;

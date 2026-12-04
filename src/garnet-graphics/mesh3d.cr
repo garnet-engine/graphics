@@ -177,6 +177,39 @@ module Garnet::Graphics
     end
   end
 
+  # Baked diffuse lighting for a `Material3D`: a linear (usually
+  # `TextureFormat::RGBA16F`) texture of irradiance that replaces the
+  # frame's ambient light and diffuse probe for the surface, sampled from
+  # the mesh's UV set *uv_set* (1, `TEXCOORD_1`, by default; a mesh without
+  # it falls back to set 0).
+  #
+  # Several instances usually share one lightmap atlas: *scale_offset*
+  # (scale u, scale v, offset u, offset v) maps the mesh's lightmap UVs to
+  # this instance's rectangle. *intensity* scales the baked light. Real-time
+  # lights still add their direct light, so bake with
+  # `LightmapSettings#direct?` off for lights that stay in the scene, or
+  # leave those lights out of the frame. `LightmapBaker.bake_instances`
+  # packs the atlas and returns a `Lightmap3D` per instance.
+  struct Lightmap3D
+    getter texture : Texture
+    getter sampler : Sampler3D
+    getter uv_set : Int32
+    getter scale_offset : StaticArray(Float32, 4)
+    getter intensity : Float32
+
+    def initialize(@texture, @sampler = Sampler3D.new, *, @uv_set = 1,
+                   scale_offset : Indexable(Number) = {1, 1, 0, 0}, intensity : Number = 1)
+      Material3D.check_uv_set(uv_set)
+      raise ArgumentError.new("Expected four lightmap scale and offset values") unless scale_offset.size == 4
+      @scale_offset = StaticArray(Float32, 4).new { |index| scale_offset[index].to_f32 }
+      @intensity = intensity.to_f32
+      unless @scale_offset.all?(&.finite?) && @intensity.finite? && @intensity >= 0
+        raise ArgumentError.new("Expected finite lightmap scale, offset and a nonnegative intensity")
+      end
+      raise ArgumentError.new("Lightmaps must use a linear color space") unless texture.resource.info.color_space.linear?
+    end
+  end
+
   struct PhysicalMaterial3D
     getter metallic : Float32, roughness : Float32, emission : Garnet::Color
 
@@ -252,6 +285,8 @@ module Garnet::Graphics
     # The mesh UV set (0-3, see `Mesh3D#uv_set`) the base texture samples.
     # A mesh without that set falls back to set 0.
     getter uv_set : Int32
+    # Baked diffuse light replacing ambient and probe light; see `Lightmap3D`.
+    getter lightmap : Lightmap3D?
 
     def initialize(@tint = Garnet::Color::WHITE, @texture = nil, @sampler = Sampler3D.new,
                    @alpha = Alpha3D::Opaque, cutoff : Number = 0.5_f32, @unlit = false, @double_sided = true,
@@ -259,7 +294,7 @@ module Garnet::Graphics
                    @casts_shadow = true, @physical = nil, outline_pixels : Number = 0_f32,
                    outline_distance : Number = 0_f32, soft_depth : Number = 0_f32,
                    reads_scene_depth : Bool = false, depth_write : Bool? = nil,
-                   @receives_planar_reflection = false, @uv_set = 0)
+                   @receives_planar_reflection = false, @uv_set = 0, @lightmap = nil)
       Material3D.check_uv_set(uv_set)
       cutoff = cutoff.to_f32
       @cutoff = cutoff
@@ -316,7 +351,8 @@ module Garnet::Graphics
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, program: program, parameters: parameters,
         casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
-        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set)
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
+        lightmap: lightmap)
     end
 
     # This material drawn by fragment *program* with *parameters* (its defaults when nil).
@@ -324,7 +360,18 @@ module Garnet::Graphics
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
-        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set)
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
+        lightmap: lightmap)
+    end
+
+    # This material lit by *lightmap* (nil removes it), as for each
+    # instance of a baked `LightmapBake`.
+    def with_lightmap(lightmap : Lightmap3D?) : self
+      self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
+        parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
+        lightmap: lightmap)
     end
 
     # True when the vertex stage draws this material as a screen-space outline shell.
@@ -613,7 +660,7 @@ module Garnet::Graphics
     def initialize(@mesh, @transform = Garnet::Math::Mat4.identity, *, @material : Material3D, @surface = nil, @skin = nil,
                    @highlighted = false)
       raise ArgumentError.new("3D draw requires a finite affine transform") unless transform.affine_3d?
-      raise ArgumentError.new("A textured 3D draw needs UVs") if (material.texture || surface || material.physical_maps.any?) && !mesh.uvs
+      raise ArgumentError.new("A textured 3D draw needs UVs") if (material.texture || surface || material.physical_maps.any?(&.itself) || material.lightmap) && !mesh.uvs
       raise ArgumentError.new("Choose either a 2D surface or a texture for a 3D draw") if material.texture && surface
       if pose = skin
         raise ArgumentError.new("Skin binding does not match the vertex count") unless pose.binding.joints.size == mesh.vertex_count * 4

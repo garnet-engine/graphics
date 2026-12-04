@@ -6,7 +6,8 @@
 // Bindings (descriptor set 0; Metal buffer, texture and sampler indices and
 // OpenGL uniform-block bindings and texture units equal these):
 //   0 base texture, 1 shadow atlas, 2 Draw3D, 3-6 physical maps,
-//   7 specular environment, 8 opaque scene depth, 9 material parameters.
+//   7 specular environment, 8 opaque scene depth, 9 material parameters,
+//   10 lightmap.
 //
 // Vertex inputs: 0 position, 1 UV set 0, 2 normal, 3 joint indices, 4 joint
 // weights, 5 colour, 6-8 UV sets 1-3.
@@ -64,6 +65,12 @@ public struct Draw3D {
     public float4 cascadeShadow[15];
     // [0] = (time, wind.x, wind.z, wind strength), [1] = (interactor.xyz, radius).
     public float4 sceneEnv[2];
+    // x = 0 without a lightmap, otherwise +-(1 + the UV set it samples),
+    // negative when its rows are stored bottom-up (as `mapFlags`);
+    // y = intensity.
+    public float4 lightmap;
+    // The instance's rectangle in the lightmap atlas: xy = scale, zw = offset.
+    public float4 lightmapRect;
 };
 
 [[vk::binding(0, 0)]] public Sampler2D base;
@@ -75,6 +82,7 @@ public struct Draw3D {
 [[vk::binding(6, 0)]] public Sampler2D emissiveMap;
 [[vk::binding(7, 0)]] public Sampler2D specularImage;
 [[vk::binding(8, 0)]] public Sampler2D sceneDepthImage;
+[[vk::binding(10, 0)]] public Sampler2D lightmapImage;
 
 public struct VertexInput {
     [[vk::location(0)]] public float3 position : POSITION;
@@ -158,6 +166,18 @@ public float mapUVSet(float flag) {
 
 public float2 orientedUV(float2 uv, float flag) {
     return flag < 0.0 ? float2(uv.x, 1.0 - uv.y) : uv;
+}
+
+// Whether the draw has a baked lightmap (`Material3D#lightmap`).
+public bool hasLightmap() {
+    return draw.lightmap.x != 0.0;
+}
+
+// The baked irradiance of the draw's lightmap at a fragment, scaled by its
+// intensity: the lightmap UV set mapped into the instance's atlas rectangle.
+public float3 lightmapIrradiance(Varyings input) {
+    float2 uv = uvSet(input, mapUVSet(draw.lightmap.x)) * draw.lightmapRect.xy + draw.lightmapRect.zw;
+    return lightmapImage.Sample(orientedUV(uv, draw.lightmap.x)).rgb * draw.lightmap.y;
 }
 
 // The shadow-atlas coordinate of a shadow-view NDC position.

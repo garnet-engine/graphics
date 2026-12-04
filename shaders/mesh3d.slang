@@ -102,6 +102,11 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float3 light = draw.environment[0].rgb;
     float3 probe = diffuseProbe(normal, draw.diffuseProbe[0].rgb, draw.diffuseProbe[1].rgb,
         draw.diffuseProbe[2].rgb, draw.diffuseProbe[3].rgb, draw.diffuseProbe[4].rgb, draw.diffuseProbe[5].rgb);
+    // A baked lightmap replaces the ambient light and the diffuse probe.
+    if (hasLightmap()) {
+        light = lightmapIrradiance(input);
+        probe = float3(0.0);
+    }
     float3 reflected = (light + probe) * albedo * (1.0 - metallic) * ambientOcclusion;
     if (draw.physical.x > 0.0 && draw.environment[21].z > 0.0)
         reflected += ambientOcclusion * specularEnvironment(specularImage, normal, eye, albedo,

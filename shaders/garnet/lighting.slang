@@ -54,6 +54,12 @@ public float garnetSoftFade(float2 fragCoord, float3 worldPosition, float fadeDi
 
 // Number of active lights, at most 8.
 public int garnetLightCount() { return int(draw.environment[0].w); }
+// Baked diffuse irradiance from the draw's lightmap (`Material3D#lightmap`),
+// or the ambient light when it has none. Lit materials use it in place of
+// `garnetAmbient()` so they pick up baked lighting.
+public float3 garnetIndirect(Varyings input) {
+    return hasLightmap() ? lightmapIrradiance(input) : draw.environment[0].rgb;
+}
 // Ambient light color, already scaled.
 public float3 garnetAmbient() { return draw.environment[0].rgb; }
 // World-space camera position.

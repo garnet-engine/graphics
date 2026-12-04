@@ -33,6 +33,7 @@ module Garnet::Graphics::Shaders::LitSprite
     "emissiveMap"          => 6,
     "specularImage"        => 7,
     "sceneDepthImage"      => 8,
+    "lightmapImage"        => 10,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
@@ -57,6 +58,8 @@ module Garnet::Graphics::Shaders::LitSprite
     {"specularImage", :sampler, 7, 0},
     {"sceneDepthImage", :srv, 8, 0},
     {"sceneDepthImage", :sampler, 8, 0},
+    {"lightmapImage", :srv, 10, 0},
+    {"lightmapImage", :sampler, 10, 0},
   ]
 
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each
@@ -113,7 +116,7 @@ module Garnet::Graphics::Shaders::LitSprite
 
   # Packs `Draw3D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw3D
-    SIZE = 12272
+    SIZE = 12304
 
     FIELDS = [
       Field.new("viewProjection", "float4x4", 0, nil, {} of String => Array(Float64 | String)),
@@ -140,6 +143,8 @@ module Garnet::Graphics::Shaders::LitSprite
       Field.new("sceneDepthParams", "float4", 11984, nil, {} of String => Array(Float64 | String)),
       Field.new("cascadeShadow", "float4", 12000, 15, {} of String => Array(Float64 | String)),
       Field.new("sceneEnv", "float4", 12240, 2, {} of String => Array(Float64 | String)),
+      Field.new("lightmap", "float4", 12272, nil, {} of String => Array(Float64 | String)),
+      Field.new("lightmapRect", "float4", 12288, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -368,6 +373,18 @@ module Garnet::Graphics::Shaders::LitSprite
       @bytes[12240, 32].fill(0_u8)
       values.each_with_index { |value, index| set_scene_env(index, value) }
       values
+    end
+
+    # Sets `lightmap` (float4).
+    def lightmap=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12272, value, 4)
+      value
+    end
+
+    # Sets `lightmapRect` (float4).
+    def lightmap_rect=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12288, value, 4)
+      value
     end
 
     private def write_matrix(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil

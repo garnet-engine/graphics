@@ -64,6 +64,8 @@ cbuffer Draw3D_std140 : register(b2, space0)
     float4 draw_sceneDepthParams : packoffset(c749);
     _Array_std140_vector_float_4_15 draw_cascadeShadow : packoffset(c750);
     _Array_std140_vector_float_4_2 draw_sceneEnv : packoffset(c765);
+    float4 draw_lightmap : packoffset(c767);
+    float4 draw_lightmapRect : packoffset(c768);
 };
 
 cbuffer LightShaftParameters_std140 : register(b9, space0)
