@@ -27,6 +27,41 @@
   ],
   "resources": [
     {
+      "name": "depthOfFieldParams",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "DepthOfFieldParams"
+    },
+    {
+      "name": "ssr",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "SSRParams"
+    },
+    {
+      "name": "taa",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "TAAParams"
+    },
+    {
+      "name": "upscale",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "UpscaleParams"
+    },
+    {
+      "name": "lighting2d",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "Lighting2DParams"
+    },
+    {
       "name": "image",
       "kind": "sampler2d",
       "set": 0,
@@ -53,12 +88,52 @@
     }
   ],
   "gl_blocks": {
-    "draw": "garnet_block2"
+    "draw": "garnet_block2",
+    "depthOfFieldParams": "garnet_block4",
+    "ssr": "garnet_block4",
+    "taa": "garnet_block4",
+    "upscale": "garnet_block4",
+    "lighting2d": "garnet_block4"
   },
   "hlsl": {
     "shader_model": "5_1",
     "entry_function": "main",
     "registers": [
+      {
+        "name": "depthOfFieldParams",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "ssr",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "taa",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "upscale",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "lighting2d",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
       {
         "name": "image",
         "kind": "srv",
@@ -111,6 +186,226 @@
     ]
   },
   "blocks": [
+    {
+      "name": "DepthOfFieldParams",
+      "size": 32,
+      "fields": [
+        {
+          "name": "focusDistance",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "focusRange",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "name": "near",
+          "type": "float",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "far",
+          "type": "float",
+          "offset": 12,
+          "size": 4
+        },
+        {
+          "name": "nearRadius",
+          "type": "float",
+          "offset": 16,
+          "size": 4
+        },
+        {
+          "name": "farRadius",
+          "type": "float",
+          "offset": 20,
+          "size": 4
+        },
+        {
+          "name": "orthographic",
+          "type": "float",
+          "offset": 24,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "SSRParams",
+      "size": 176,
+      "fields": [
+        {
+          "name": "viewProjection",
+          "type": "float4",
+          "offset": 0,
+          "size": 64,
+          "count": 4,
+          "stride": 16
+        },
+        {
+          "name": "inverseViewProjection",
+          "type": "float4",
+          "offset": 64,
+          "size": 64,
+          "count": 4,
+          "stride": 16
+        },
+        {
+          "name": "eye",
+          "type": "float3",
+          "offset": 128,
+          "size": 12
+        },
+        {
+          "name": "maxSteps",
+          "type": "float",
+          "offset": 140,
+          "size": 4
+        },
+        {
+          "name": "stepSize",
+          "type": "float",
+          "offset": 144,
+          "size": 4
+        },
+        {
+          "name": "maxDistance",
+          "type": "float",
+          "offset": 148,
+          "size": 4
+        },
+        {
+          "name": "thickness",
+          "type": "float",
+          "offset": 152,
+          "size": 4
+        },
+        {
+          "name": "roughnessCutoff",
+          "type": "float",
+          "offset": 156,
+          "size": 4
+        },
+        {
+          "name": "intensity",
+          "type": "float",
+          "offset": 160,
+          "size": 4
+        },
+        {
+          "name": "edgeFade",
+          "type": "float",
+          "offset": 164,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "TAAParams",
+      "size": 32,
+      "fields": [
+        {
+          "name": "blendFactor",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "varianceGamma",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "name": "sharpening",
+          "type": "float",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "motion",
+          "type": "float2",
+          "offset": 16,
+          "size": 8
+        }
+      ]
+    },
+    {
+      "name": "UpscaleParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "sharpness",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "mode",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "Lighting2DParams",
+      "size": 432,
+      "fields": [
+        {
+          "name": "lightCount",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "viewport",
+          "type": "float2",
+          "offset": 8,
+          "size": 8
+        },
+        {
+          "name": "normalMap",
+          "type": "float",
+          "offset": 16,
+          "size": 4
+        },
+        {
+          "name": "ambient",
+          "type": "float3",
+          "offset": 32,
+          "size": 12
+        },
+        {
+          "name": "lightPlacement",
+          "type": "float4",
+          "offset": 48,
+          "size": 128,
+          "count": 8,
+          "stride": 16
+        },
+        {
+          "name": "lightColor",
+          "type": "float4",
+          "offset": 176,
+          "size": 128,
+          "count": 8,
+          "stride": 16
+        },
+        {
+          "name": "lightShape",
+          "type": "float4",
+          "offset": 304,
+          "size": 128,
+          "count": 8,
+          "stride": 16
+        }
+      ]
+    },
     {
       "name": "Draw2D",
       "size": 704,

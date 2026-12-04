@@ -63,6 +63,76 @@
   ],
   "resources": [
     {
+      "name": "paint",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "Draw2DPaint"
+    },
+    {
+      "name": "blend",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "BlendParams"
+    },
+    {
+      "name": "displacement",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "DisplacementParams"
+    },
+    {
+      "name": "colorMatrix",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "ColorMatrixParams"
+    },
+    {
+      "name": "blur",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "BlurParams"
+    },
+    {
+      "name": "toneMap",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "ToneMapParams"
+    },
+    {
+      "name": "bloomThreshold",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "BloomThresholdParams"
+    },
+    {
+      "name": "bloomComposite",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "BloomCompositeParams"
+    },
+    {
+      "name": "colorLut",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "ColorLutParams"
+    },
+    {
+      "name": "vignette",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "VignetteParams"
+    },
+    {
       "name": "image",
       "kind": "sampler2d",
       "set": 0,
@@ -89,12 +159,92 @@
     }
   ],
   "gl_blocks": {
-    "draw": "garnet_block2"
+    "draw": "garnet_block2",
+    "paint": "garnet_block4",
+    "blend": "garnet_block4",
+    "displacement": "garnet_block4",
+    "colorMatrix": "garnet_block4",
+    "blur": "garnet_block4",
+    "toneMap": "garnet_block4",
+    "bloomThreshold": "garnet_block4",
+    "bloomComposite": "garnet_block4",
+    "colorLut": "garnet_block4",
+    "vignette": "garnet_block4"
   },
   "hlsl": {
     "shader_model": "5_1",
     "entry_function": "main",
     "registers": [
+      {
+        "name": "paint",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "blend",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "displacement",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "colorMatrix",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "blur",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "toneMap",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "bloomThreshold",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "bloomComposite",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "colorLut",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "vignette",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
       {
         "name": "image",
         "kind": "srv",
@@ -147,6 +297,238 @@
     ]
   },
   "blocks": [
+    {
+      "name": "Draw2DPaint",
+      "size": 464,
+      "fields": [
+        {
+          "name": "gradient",
+          "type": "float4",
+          "offset": 0,
+          "size": 16
+        },
+        {
+          "name": "geometry",
+          "type": "float4",
+          "offset": 16,
+          "size": 16
+        },
+        {
+          "name": "gradientRows",
+          "type": "float4",
+          "offset": 32,
+          "size": 32,
+          "count": 2,
+          "stride": 16
+        },
+        {
+          "name": "stops",
+          "type": "float4",
+          "offset": 64,
+          "size": 256,
+          "count": 16,
+          "stride": 16
+        },
+        {
+          "name": "offsets",
+          "type": "float4",
+          "offset": 320,
+          "size": 64,
+          "count": 4,
+          "stride": 16
+        },
+        {
+          "name": "pattern",
+          "type": "float4",
+          "offset": 384,
+          "size": 16
+        },
+        {
+          "name": "patternRows",
+          "type": "float4",
+          "offset": 400,
+          "size": 32,
+          "count": 2,
+          "stride": 16
+        },
+        {
+          "name": "patternSource",
+          "type": "float4",
+          "offset": 432,
+          "size": 16
+        },
+        {
+          "name": "patternTexture",
+          "type": "float4",
+          "offset": 448,
+          "size": 16
+        }
+      ]
+    },
+    {
+      "name": "BlendParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "mode",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "DisplacementParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "red",
+          "type": "float2",
+          "offset": 0,
+          "size": 8
+        },
+        {
+          "name": "green",
+          "type": "float2",
+          "offset": 8,
+          "size": 8
+        }
+      ]
+    },
+    {
+      "name": "ColorMatrixParams",
+      "size": 80,
+      "fields": [
+        {
+          "name": "coefficients",
+          "type": "float4",
+          "offset": 0,
+          "size": 80,
+          "count": 5,
+          "stride": 16
+        }
+      ]
+    },
+    {
+      "name": "BlurParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "sigma",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "horizontal",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ToneMapParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "exposure",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "curve",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "BloomThresholdParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "threshold",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "knee",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "BloomCompositeParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "intensity",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ColorLutParams",
+      "size": 16,
+      "fields": [
+        {
+          "name": "size",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "intensity",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "name": "srgbInput",
+          "type": "float",
+          "offset": 8,
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "VignetteParams",
+      "size": 32,
+      "fields": [
+        {
+          "name": "color",
+          "type": "float3",
+          "offset": 0,
+          "size": 12
+        },
+        {
+          "name": "intensity",
+          "type": "float",
+          "offset": 12,
+          "size": 4
+        },
+        {
+          "name": "smoothness",
+          "type": "float",
+          "offset": 16,
+          "size": 4
+        },
+        {
+          "name": "roundness",
+          "type": "float",
+          "offset": 20,
+          "size": 4
+        }
+      ]
+    },
     {
       "name": "Draw2D",
       "size": 704,

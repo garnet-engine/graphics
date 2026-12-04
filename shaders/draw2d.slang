@@ -8,10 +8,14 @@
 // per fragment stage over one layout. A present pair copies a finished frame
 // to a drawable.
 //
-// An effect's stage reads its parameters from `Draw2D.g[29]` to `g[34]`
-// (`g[29].x` holds the effect's number, which the stages ignore), then
-// applies the mask, tints and output encoding as `draw2dFragment` does. Effect
-// draws have no gradient or pattern paint.
+// Each fragment stage reads its own parameter block, a uniform struct bound
+// at binding 4 beside the shared `Draw2D` block: the draw path its gradient
+// and pattern paint (`Draw2DPaint`), each effect its settings
+// (`ToneMapParams` and so on). Every block shares that one slot, so the
+// pipeline layout stays the same while each stage uploads a block of its own
+// size; `Graphics::Draw2DUniforms` packs them. An effect's stage applies the
+// mask, tints and output encoding as `draw2dFragment` does. Effect draws
+// have no gradient or pattern paint.
 
 import garnet.draw2d;
 
@@ -39,6 +43,31 @@ Varyings draw2dVertex(VertexInput input, uint id : SV_VulkanVertexID) {
     return output;
 }
 
+// The draw path's paint. A gradient: `gradient` = (kind (0 none, 1 linear,
+// 2 radial, 3 two-circle), spread (0 pad, 1 repeat, 2 reflect), stop count,
+// interpolation (0 premultiplied, 1 straight, 2 sRGB)); `geometry` (linear:
+// start and end points; radial: centre and radius; two-circle: end centre,
+// end radius and start radius); `gradientRows`, the inverse paint transform
+// rows, with the two-circle start centre in their w; sixteen straight
+// `stops` colours and their `offsets`, four to a vector. An image pattern:
+// `pattern` = (tile size, x and y address modes (0 clamp, 1 repeat,
+// 2 mirror, 3 decal)); `patternRows`, the inverse transform rows;
+// `patternSource` = (source size, trim); `patternTexture` = (texture size,
+// pattern on, filter (1 linear)).
+public struct Draw2DPaint {
+    public float4 gradient;
+    public float4 geometry;
+    public float4 gradientRows[2];
+    public float4 stops[16];
+    public float4 offsets[4];
+    public float4 pattern;
+    public float4 patternRows[2];
+    public float4 patternSource;
+    public float4 patternTexture;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<Draw2DPaint> paint;
+
 float4 gradientStop(float4 c, float mode) {
     if (mode == 0.0) c.rgb *= c.a;
     if (mode == 2.0) c.rgb = encodeColor(c.rgb);
@@ -51,21 +80,16 @@ float4 gradientOutput(float4 c, float mode) {
     return c;
 }
 
-// g[0]: kind (1 linear, 2 radial, 3 two-circle), spread (0 pad, 1 repeat,
-// 2 reflect), stop count, interpolation (0 premultiplied, 1 straight,
-// 2 sRGB). g[1]: geometry. g[2], g[3]: the inverse transform rows, with the
-// two-circle start center in their w. g[4] to g[19]: stop colors.
-// g[20] to g[23]: stop offsets.
 float4 gradientColor(float2 local) {
-    float2 q = float2(dot(g(2).xyz, float3(local, 1.0)), dot(g(3).xyz, float3(local, 1.0)));
-    float2 v = g(1).zw - g(1).xy;
-    float t = g(0).x == 1.0 ? dot(q - g(1).xy, v) / dot(v, v) : length(q - g(1).xy) / g(1).z;
-    if (g(0).x == 3.0) {
-        float2 origin = float2(g(2).w, g(3).w);
-        float2 delta = g(1).xy - origin;
+    float2 q = float2(dot(paint.gradientRows[0].xyz, float3(local, 1.0)), dot(paint.gradientRows[1].xyz, float3(local, 1.0)));
+    float2 v = paint.geometry.zw - paint.geometry.xy;
+    float t = paint.gradient.x == 1.0 ? dot(q - paint.geometry.xy, v) / dot(v, v) : length(q - paint.geometry.xy) / paint.geometry.z;
+    if (paint.gradient.x == 3.0) {
+        float2 origin = float2(paint.gradientRows[0].w, paint.gradientRows[1].w);
+        float2 delta = paint.geometry.xy - origin;
         float2 p = q - origin;
-        float r = g(1).w;
-        float dr = g(1).z - r;
+        float r = paint.geometry.w;
+        float dr = paint.geometry.z - r;
         float scale = max(max(length(delta), length(p)), max(r, abs(dr)));
         delta /= scale;
         p /= scale;
@@ -94,24 +118,24 @@ float4 gradientColor(float2 local) {
             t = valid0 && valid1 ? max(t0, t1) : (valid0 ? t0 : t1);
         }
     }
-    if (g(0).y == 1.0) t = t - floor(t);
-    if (g(0).y == 2.0) {
+    if (paint.gradient.y == 1.0) t = t - floor(t);
+    if (paint.gradient.y == 2.0) {
         t = t - 2.0 * floor(t / 2.0);
         t = 1.0 - abs(t - 1.0);
     }
-    int count = int(g(0).z);
-    float4 previous = gradientStop(g(4), g(0).w);
-    float start = g(20).x;
-    if (t < start) return gradientOutput(previous, g(0).w);
+    int count = int(paint.gradient.z);
+    float4 previous = gradientStop(paint.stops[0], paint.gradient.w);
+    float start = paint.offsets[0].x;
+    if (t < start) return gradientOutput(previous, paint.gradient.w);
     for (int i = 1; i < 16; i++) {
         if (i >= count) break;
-        float end = g(20 + i / 4)[i % 4];
-        float4 nextColor = gradientStop(g(4 + i), g(0).w);
-        if (t < end) return gradientOutput(lerp(previous, nextColor, (t - start) / (end - start)), g(0).w);
+        float end = paint.offsets[i / 4][i % 4];
+        float4 nextColor = gradientStop(paint.stops[i], paint.gradient.w);
+        if (t < end) return gradientOutput(lerp(previous, nextColor, (t - start) / (end - start)), paint.gradient.w);
         previous = nextColor;
         start = end;
     }
-    return gradientOutput(previous, g(0).w);
+    return gradientOutput(previous, paint.gradient.w);
 }
 
 float patternAddress(float index, float size, float mode) {
@@ -123,28 +147,25 @@ float patternAddress(float index, float size, float mode) {
     return clamp(index, 0.0, size - 1.0);
 }
 
-// g[24]: tile size, x and y address modes (0 clamp, 1 repeat, 2 mirror,
-// 3 decal). g[25], g[26]: the inverse transform rows. g[27]: the source
-// size and trim. g[28]: the texture size, pattern on, filter (1 linear).
 float4 patternTap(float2 index) {
-    float2 size = g(27).xy;
-    if ((g(24).z == 3.0 && (index.x < 0.0 || index.x >= size.x)) ||
-        (g(24).w == 3.0 && (index.y < 0.0 || index.y >= size.y))) return float4(0.0);
-    index = float2(patternAddress(index.x, size.x, g(24).z), patternAddress(index.y, size.y, g(24).w));
-    index -= g(27).zw;
-    float2 packedSize = draw.region.zw * g(28).xy;
+    float2 size = paint.patternSource.xy;
+    if ((paint.pattern.z == 3.0 && (index.x < 0.0 || index.x >= size.x)) ||
+        (paint.pattern.w == 3.0 && (index.y < 0.0 || index.y >= size.y))) return float4(0.0);
+    index = float2(patternAddress(index.x, size.x, paint.pattern.z), patternAddress(index.y, size.y, paint.pattern.w));
+    index -= paint.patternSource.zw;
+    float2 packedSize = draw.region.zw * paint.patternTexture.xy;
     float2 contentSize = rotated() ? packedSize.yx : packedSize;
     if (any(index < float2(0.0)) || any(index >= contentSize)) return float4(0.0);
     if (rotated()) index = float2(packedSize.x - 1.0 - index.y, index.x);
-    index += draw.region.xy * g(28).xy;
-    if (draw.sources.x != 0.0) index.y = g(28).y - 1.0 - index.y;
+    index += draw.region.xy * paint.patternTexture.xy;
+    if (draw.sources.x != 0.0) index.y = paint.patternTexture.y - 1.0 - index.y;
     return premultiply(image.Load(int3(int2(round(index)), 0)), premultiplied());
 }
 
 float4 patternColor(float2 local) {
-    float2 q = float2(dot(g(25).xyz, float3(local, 1.0)), dot(g(26).xyz, float3(local, 1.0)));
-    q = q / g(24).xy * g(27).xy;
-    if (g(28).w == 0.0) return patternTap(floor(q));
+    float2 q = float2(dot(paint.patternRows[0].xyz, float3(local, 1.0)), dot(paint.patternRows[1].xyz, float3(local, 1.0)));
+    q = q / paint.pattern.xy * paint.patternSource.xy;
+    if (paint.patternTexture.w == 0.0) return patternTap(floor(q));
     float2 base = floor(q - 0.5);
     float2 f = q - 0.5 - base;
     return lerp(lerp(patternTap(base), patternTap(base + float2(1.0, 0.0)), f.x),
@@ -155,8 +176,8 @@ float4 patternColor(float2 local) {
 [shader("fragment")]
 float4 draw2dFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
-    if (g(28).z != 0.0) c = patternColor(input.paintcoord);
-    if (g(0).x != 0.0) c *= gradientColor(input.paintcoord);
+    if (paint.patternTexture.z != 0.0) c = patternColor(input.paintcoord);
+    if (paint.gradient.x != 0.0) c *= gradientColor(input.paintcoord);
     return finishDraw(c, input);
 }
 
@@ -217,30 +238,54 @@ float4 blendColors(float4 source, float4 backdrop, float mode) {
                   source.a + backdrop.a * (1.0 - source.a));
 }
 
-// Effect 3: composites the image over the backdrop bound as the mask with
-// blend mode g[29].y.
+// The backdrop blend mode: 1 to 11 separable, 12 hue to 15 luminosity,
+// 16 plus-lighter.
+public struct BlendParams {
+    public float mode;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<BlendParams> blend;
+
+// Composites the image over the backdrop bound as the mask.
 [shader("fragment")]
 float4 blendFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     float4 b = premultiply(sampleMask(input.texcoord), maskPremultiplied());
-    return finishDraw(blendColors(c, b, g(29).y), input);
+    return finishDraw(blendColors(c, b, blend.mode), input);
 }
 
-// Effect 4: shifts the backdrop bound as the mask by the image's red and
-// green channels, scaled by g[29].yz (red) and (g[29].w, g[30].x) (green).
+// The UV offsets by which a fully red and a fully green map texel move the
+// backdrop.
+public struct DisplacementParams {
+    public float2 red;
+    public float2 green;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<DisplacementParams> displacement;
+
+// Shifts the backdrop bound as the mask by the image's red and green
+// channels.
 [shader("fragment")]
 float4 displacementFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     float2 uv = input.texcoord;
     float4 b = premultiply(sampleMask(uv), maskPremultiplied());
     if (c.a <= 0.0) return finishDraw(b, input);
-    float2 displacement = 2.0 * c.rg / c.a - 1.0;
-    float2 at = uv + displacement.x * g(29).yz + displacement.y * float2(g(29).w, g(30).x);
+    float2 offset = 2.0 * c.rg / c.a - 1.0;
+    float2 at = uv + offset.x * displacement.red + offset.y * displacement.green;
     float4 shifted = premultiply(sampleMask(at), maskPremultiplied());
     return finishDraw(lerp(b, shifted, c.a), input);
 }
 
-// Effect 1: a row-major 4x5 matrix (g[30] to g[34]) on straight RGBA.
+// A row-major 4x5 matrix, its twenty coefficients four to a vector: each
+// output channel's red, green, blue and alpha weights, then its offset.
+public struct ColorMatrixParams {
+    public float4 coefficients[5];
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<ColorMatrixParams> colorMatrix;
+
+// The color matrix on straight RGBA.
 [shader("fragment")]
 float4 colorMatrixFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
@@ -249,24 +294,32 @@ float4 colorMatrixFragment(Varyings input) : SV_Target {
     for (int row = 0; row < 4; row++) {
         for (int column = 0; column < 5; column++) {
             int index = row * 5 + column;
-            result[row] += g(30 + index / 4)[index % 4] * (column == 4 ? 1.0 : straight[column]);
+            result[row] += colorMatrix.coefficients[index / 4][index % 4] * (column == 4 ? 1.0 : straight[column]);
         }
     }
     result = clamp(result, 0.0, 1.0);
     return finishDraw(float4(result.rgb * result.a, result.a), input);
 }
 
-// Effect 2: a one-direction Gaussian blur of sigma g[29].y, horizontal when
-// g[29].z is 1.
+// One axis of a Gaussian blur: its standard deviation in texels, and 1 for
+// horizontal.
+public struct BlurParams {
+    public float sigma;
+    public float horizontal;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<BlurParams> blur;
+
+// A one-direction Gaussian blur.
 [shader("fragment")]
 float4 blurFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     float2 uv = input.texcoord;
-    if (g(29).y > 0.0) {
-        float sigma = g(29).y;
+    if (blur.sigma > 0.0) {
+        float sigma = blur.sigma;
         int radius = int(ceil(3.0 * sigma));
         float2 size = float2(imageSize(image));
-        float2 direction = g(29).z == 1.0 ? float2(1.0 / size.x, 0.0) : float2(0.0, 1.0 / size.y);
+        float2 direction = blur.horizontal == 1.0 ? float2(1.0 / size.x, 0.0) : float2(0.0, 1.0 / size.y);
         float4 result = float4(0.0);
         float total = 0.0;
         for (int i = -radius; i <= radius; i++) {
@@ -281,17 +334,24 @@ float4 blurFragment(Varyings input) : SV_Target {
     return finishDraw(c, input);
 }
 
-// Effect 5: exposure g[29].y, then curve g[29].z (0 Reinhard, 1 filmic,
-// 2 ACES).
+// Exposure, then a curve: 0 Reinhard, 1 filmic, 2 ACES.
+public struct ToneMapParams {
+    public float exposure;
+    public float curve;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<ToneMapParams> toneMap;
+
+// Maps HDR to SDR.
 [shader("fragment")]
 float4 toneMapFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     if (c.a <= 0.0) return finishDraw(float4(0.0), input);
-    float3 exposed = max(c.rgb / c.a, float3(0.0)) * g(29).y;
+    float3 exposed = max(c.rgb / c.a, float3(0.0)) * toneMap.exposure;
     float3 mapped;
-    if (g(29).z > 1.5) {
+    if (toneMap.curve > 1.5) {
         mapped = clamp((exposed * (2.51 * exposed + 0.03)) / (exposed * (2.43 * exposed + 0.59) + 0.14), 0.0, 1.0);
-    } else if (g(29).z > 0.5) {
+    } else if (toneMap.curve > 0.5) {
         float luma = dot(exposed, float3(0.2126, 0.7152, 0.0722));
         float mappedLuma = luma / (1.0 + luma * 0.55);
         mapped = clamp(exposed * (mappedLuma / max(luma, 1e-5)), 0.0, 1.0);
@@ -301,7 +361,7 @@ float4 toneMapFragment(Varyings input) : SV_Target {
     return finishDraw(float4(c.a * mapped, c.a), input);
 }
 
-// Effect 6: a fast approximate pass (after Lottes' FXAA) blending along each
+// Antialiasing, which has no parameter block: a fast approximate pass (after Lottes' FXAA) blending along each
 // edge's direction, found from the luma of the corners.
 [shader("fragment")]
 float4 antialiasFragment(Varyings input) : SV_Target {
@@ -326,15 +386,22 @@ float4 antialiasFragment(Varyings input) : SV_Target {
     return finishDraw((lb < low || lb > high) ? a : b, input);
 }
 
-// Effect 7: keeps the light above threshold g[29].y, with a soft knee of
-// g[29].z.
+// The luminance threshold and the width of its soft knee.
+public struct BloomThresholdParams {
+    public float threshold;
+    public float knee;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<BloomThresholdParams> bloomThreshold;
+
+// Keeps the light above the threshold.
 [shader("fragment")]
 float4 bloomThresholdFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     float3 straight = c.a > 0.0 ? max(c.rgb / c.a, float3(0.0)) : float3(0.0);
     float luma = dot(straight, float3(0.2126, 0.7152, 0.0722));
-    float threshold = g(29).y;
-    float knee = g(29).z;
+    float threshold = bloomThreshold.threshold;
+    float knee = bloomThreshold.knee;
     float soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     soft = knee > 0.0 ? (soft * soft) / (4.0 * knee + 1e-5) : 0.0;
     float contribution = max(soft, luma - threshold);
@@ -342,27 +409,42 @@ float4 bloomThresholdFragment(Varyings input) : SV_Target {
     return finishDraw(float4(straight * scale * c.a, c.a), input);
 }
 
-// Effect 8: adds the bloom bound as the mask, scaled by g[29].y.
+// How much of the bloom to add.
+public struct BloomCompositeParams {
+    public float intensity;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<BloomCompositeParams> bloomComposite;
+
+// Adds the bloom bound as the mask.
 [shader("fragment")]
 float4 bloomCompositeFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     float4 b = premultiply(sampleMask(input.texcoord), maskPremultiplied());
-    float3 added = max(b.rgb, float3(0.0)) * g(29).y;
+    float3 added = max(b.rgb, float3(0.0)) * bloomComposite.intensity;
     float peak = clamp(max(added.r, max(added.g, added.b)), 0.0, 1.0);
     return finishDraw(float4(c.rgb + added, max(c.a, peak)), input);
 }
 
-// Effect 10: grades through the strip LUT bound as the mask (g[29].y slices
-// of g[29].y squared), by intensity g[29].z, with sRGB-encoded lookups when
-// g[29].w is 1.
+// The strip LUT's size N (N slices of N by N), how much of the graded color
+// to use, and 1 when lookups are sRGB-encoded.
+public struct ColorLutParams {
+    public float size;
+    public float intensity;
+    public float srgbInput;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<ColorLutParams> colorLut;
+
+// Grades through the strip LUT bound as the mask.
 [shader("fragment")]
 float4 colorLutFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
-    float intensity = g(29).z;
+    float intensity = colorLut.intensity;
     if (intensity <= 0.0 || c.a <= 0.0) return finishDraw(c, input);
-    float size = g(29).y;
+    float size = colorLut.size;
     float3 straight = clamp(c.rgb / c.a, 0.0, 1.0);
-    float3 coord = g(29).w > 0.5 ? encodeColor(straight) : straight;
+    float3 coord = colorLut.srgbInput > 0.5 ? encodeColor(straight) : straight;
     float maxIdx = size - 1.0;
     float blue = coord.b * maxIdx;
     float slice0 = floor(blue);
@@ -376,17 +458,27 @@ float4 colorLutFragment(Varyings input) : SV_Target {
     return finishDraw(float4(lerp(straight, graded, intensity) * c.a, c.a), input);
 }
 
-// Effect 11: darkens toward color g[30].rgb by intensity g[29].y, with
-// smoothness g[29].z and roundness (aspect) g[29].w.
+// The color the edges darken toward, by how much, how soft the falloff is
+// and its roundness (the horizontal aspect).
+public struct VignetteParams {
+    public float3 color;
+    public float intensity;
+    public float smoothness;
+    public float roundness;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<VignetteParams> vignette;
+
+// Darkens the frame's edges.
 [shader("fragment")]
 float4 vignetteFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
     if (c.a <= 0.0) return finishDraw(c, input);
     float2 p = (input.texcoord - 0.5) * 2.0;
-    p.x *= g(29).w;
-    float vig = smoothstep(1.0 - g(29).z, 1.45, length(p)) * g(29).y;
+    p.x *= vignette.roundness;
+    float vig = smoothstep(1.0 - vignette.smoothness, 1.45, length(p)) * vignette.intensity;
     float3 straight = c.rgb / c.a;
-    return finishDraw(float4(lerp(straight, g(30).rgb, clamp(vig, 0.0, 1.0)) * c.a, c.a), input);
+    return finishDraw(float4(lerp(straight, vignette.color, clamp(vig, 0.0, 1.0)) * c.a, c.a), input);
 }
 
 struct PresentVaryings {

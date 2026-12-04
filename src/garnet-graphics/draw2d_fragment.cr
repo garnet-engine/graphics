@@ -1,22 +1,26 @@
 require "./shaders/draw2d"
 require "./shaders/draw2d_post"
+require "./shaders/draw2d_legacy"
 
 module Garnet::Graphics
-  # A compiled entry point of either 2D program (`Shaders::Draw2D` or
-  # `Shaders::Draw2DPost`); both have the same fields.
-  alias Draw2DEntry = Shaders::Draw2D::Entry | Shaders::Draw2DPost::Entry
+  # A compiled entry point of a 2D program (`Shaders::Draw2D`,
+  # `Shaders::Draw2DPost` or `Shaders::Draw2DLegacy`); all have the same
+  # fields.
+  alias Draw2DEntry = Shaders::Draw2D::Entry | Shaders::Draw2DPost::Entry | Shaders::Draw2DLegacy::Entry
 
   # The fragment stages of the 2D pipeline. `Draw` is `draw2dFragment`, the
   # draw path (image, mask, tints, gradient and pattern paints); every other
   # member is one image effect's own stage, from `shaders/draw2d.slang` or,
   # for the post resolves, `shaders/draw2d_post.slang`. Every stage pairs
-  # with `Shaders::Draw2D::DRAW2D_VERTEX`, reads the same
-  # `Shaders::Draw2D::Draw2D` block that `Draw2DUniforms` packs and binds
-  # the same resources (`Shaders::Draw2D::BINDINGS`), so a renderer keeps
-  # one pipeline layout and caches one pipeline or program per stage.
+  # with `Shaders::Draw2D::DRAW2D_VERTEX`, reads the shared
+  # `Shaders::Draw2D::Draw2D` block and its own parameter block at
+  # `Draw2DUniforms::PARAMS_BINDING` (both packed by `Draw2DUniforms`), and
+  # binds the same resources (`Shaders::Draw2D::BINDINGS`), so a renderer
+  # keeps one pipeline layout and caches one pipeline or program per stage.
   #
-  # A member's value is the effect number that `Draw2DUniforms` writes to
-  # `g[29].x`.
+  # `#shader` is each stage's fragment shader. `#entry` is the stage as it
+  # was before parameter blocks, reading everything from `Draw2D.g`, for
+  # renderers that do not yet upload `Draw2DUniforms#params`.
   enum Draw2DFragment
     Draw           =  0
     ColorMatrix    =  1
@@ -66,8 +70,9 @@ module Garnet::Graphics
       end
     end
 
-    # The stage's compiled entry point.
-    def entry : Draw2DEntry
+    # The stage's compiled fragment shader. It reads the `Draw2D` block and
+    # the stage's parameter block (`Draw2DUniforms#params`).
+    def shader : Draw2DEntry
       case self
       in Draw           then Shaders::Draw2D::DRAW2D_FRAGMENT
       in ColorMatrix    then Shaders::Draw2D::COLOR_MATRIX_FRAGMENT
@@ -85,6 +90,30 @@ module Garnet::Graphics
       in TAA            then Shaders::Draw2DPost::TAA_FRAGMENT
       in Upscale        then Shaders::Draw2DPost::UPSCALE_FRAGMENT
       in Lighting2D     then Shaders::Draw2DPost::LIGHTING2D_FRAGMENT
+      end
+    end
+
+    # The stage as it was before parameter blocks: it reads every parameter
+    # from `Draw2D.g` and ignores `Draw2DUniforms#params`. Deprecated: draw
+    # with `#shader` and upload `Draw2DUniforms#params`.
+    def entry : Draw2DEntry
+      case self
+      in Draw           then Shaders::Draw2DLegacy::DRAW2D_FRAGMENT
+      in ColorMatrix    then Shaders::Draw2DLegacy::COLOR_MATRIX_FRAGMENT
+      in Blur           then Shaders::Draw2DLegacy::BLUR_FRAGMENT
+      in Blend          then Shaders::Draw2DLegacy::BLEND_FRAGMENT
+      in Displacement   then Shaders::Draw2DLegacy::DISPLACEMENT_FRAGMENT
+      in ToneMap        then Shaders::Draw2DLegacy::TONE_MAP_FRAGMENT
+      in Antialias      then Shaders::Draw2DLegacy::ANTIALIAS_FRAGMENT
+      in BloomThreshold then Shaders::Draw2DLegacy::BLOOM_THRESHOLD_FRAGMENT
+      in BloomComposite then Shaders::Draw2DLegacy::BLOOM_COMPOSITE_FRAGMENT
+      in DepthOfField   then Shaders::Draw2DLegacy::DEPTH_OF_FIELD_FRAGMENT
+      in ColorLUT       then Shaders::Draw2DLegacy::COLOR_LUT_FRAGMENT
+      in Vignette       then Shaders::Draw2DLegacy::VIGNETTE_FRAGMENT
+      in SSR            then Shaders::Draw2DLegacy::SSR_FRAGMENT
+      in TAA            then Shaders::Draw2DLegacy::TAA_FRAGMENT
+      in Upscale        then Shaders::Draw2DLegacy::UPSCALE_FRAGMENT
+      in Lighting2D     then Shaders::Draw2DLegacy::LIGHTING2D_FRAGMENT
       end
     end
   end

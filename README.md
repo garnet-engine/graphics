@@ -645,12 +645,19 @@ compiles them for Vulkan (SPIR-V), Metal (macOS and iOS), OpenGL/GLES
 regenerates the modules in [src/garnet-graphics/shaders](src/garnet-graphics/shaders).
 `Graphics::Shaders::Mesh3D::Draw3D` is the typed std140 packer for the
 per-draw block, which `Mesh3DUniforms` fills for every renderer;
-`Draw2DUniforms` fills the 2D pipeline's `Draw2D` block (transform, region,
-tint, image and mask flags, clip conventions and paint parameters), which
-every 2D fragment stage reads over the same bindings, and
-`Draw2DFragment.for(material)` names the stage that draws a material, so a
-renderer caches one pipeline per `Draw2DFragment#entry`, each paired with
-`DRAW2D_VERTEX`;
+`Draw2DUniforms` fills the 2D pipeline's blocks: `#draw` returns the
+`Draw2D` block (transform, region, tint, image and mask flags and clip
+conventions) that the vertex stage and every 2D fragment stage read, and
+`#params` the parameter block of the draw's own stage (`Draw2DPaint` for the
+draw path's gradient and pattern, `ToneMapParams`, `SSRParams` and so on for
+the effects), which every stage reads at the one shared slot
+`Draw2DUniforms::PARAMS_BINDING`. `Draw2DFragment.for(material)` names the
+stage that draws a material, so a renderer keeps one pipeline layout and
+caches one pipeline per `Draw2DFragment#shader`, each paired with
+`DRAW2D_VERTEX`. (`Draw2DFragment#entry` returns the same stages from
+[shaders/draw2d_legacy.slang](shaders/draw2d_legacy.slang), which read
+everything from the old `Draw2D.g` slots, for renderers that do not upload
+`#params` yet; it goes once none need it.)
 `Edges3D#uniforms` and `SSAO3D#uniforms` pack the screen passes' blocks. The outputs
 are committed, so building Garnet needs no shader compiler. Run the command
 after editing a `.slang` file, and `garnet shaders build graphics/shaders --check`
@@ -658,7 +665,7 @@ to confirm the committed outputs are current. On Windows,
 `crystal run scripts/check_hlsl.cr` compiles every HLSL entry point with the
 Windows SDK's `fxc.exe` (`vs_5_1`/`ps_5_1`) and checks that each fragment
 stage links by register with its vertex stage (its program's own,
-`draw2dVertex` for `draw2d_post`, or `mesh3dVertex` for the `Materials3D`
+`draw2dVertex` for `draw2d_post` and `draw2d_legacy`, or `mesh3dVertex` for the `Materials3D`
 programs), and that no entry point
 exceeds 4096 instruction slots; CI runs it. WARP, Direct3D 12's software
 rasterizer, returns wrong colours from pixel shaders much past that size, and

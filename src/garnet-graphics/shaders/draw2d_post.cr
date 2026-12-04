@@ -55,16 +55,26 @@ module Garnet::Graphics::Shaders::Draw2DPost
 
   # Descriptor set 0 bindings. Metal buffer, texture and sampler indices equal these.
   BINDINGS = {
-    "image"      => 0,
-    "maskImage"  => 1,
-    "draw"       => 2,
-    "vertexTint" => 3,
+    "depthOfFieldParams" => 4,
+    "ssr"                => 4,
+    "taa"                => 4,
+    "upscale"            => 4,
+    "lighting2d"         => 4,
+    "image"              => 0,
+    "maskImage"          => 1,
+    "draw"               => 2,
+    "vertexTint"         => 3,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
   # signature descriptor range type (:cbv for `b`, :srv for `t`, :sampler for
   # `s` registers). A register equals its binding and a space its descriptor set.
   HLSL_REGISTERS = [
+    {"depthOfFieldParams", :cbv, 4, 0},
+    {"ssr", :cbv, 4, 0},
+    {"taa", :cbv, 4, 0},
+    {"upscale", :cbv, 4, 0},
+    {"lighting2d", :cbv, 4, 0},
     {"image", :srv, 0, 0},
     {"image", :sampler, 0, 0},
     {"maskImage", :srv, 1, 0},
@@ -77,8 +87,403 @@ module Garnet::Graphics::Shaders::Draw2DPost
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each
   # block `garnet_block<binding>` and each combined sampler `garnet_sampler<binding>`.
   GL_BLOCKS = {
-    "draw" => "garnet_block2",
+    "draw"               => "garnet_block2",
+    "depthOfFieldParams" => "garnet_block4",
+    "ssr"                => "garnet_block4",
+    "taa"                => "garnet_block4",
+    "upscale"            => "garnet_block4",
+    "lighting2d"         => "garnet_block4",
   }
+
+  # Packs `DepthOfFieldParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct DepthOfFieldParams
+    SIZE = 32
+
+    FIELDS = [
+      Field.new("focusDistance", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("focusRange", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("near", "float", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("far", "float", 12, nil, {} of String => Array(Float64 | String)),
+      Field.new("nearRadius", "float", 16, nil, {} of String => Array(Float64 | String)),
+      Field.new("farRadius", "float", 20, nil, {} of String => Array(Float64 | String)),
+      Field.new("orthographic", "float", 24, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `focusDistance` (float).
+    def focus_distance=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `focusRange` (float).
+    def focus_range=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    # Sets `near` (float).
+    def near=(value : Float32) : Float32
+      put(8, value)
+      value
+    end
+
+    # Sets `far` (float).
+    def far=(value : Float32) : Float32
+      put(12, value)
+      value
+    end
+
+    # Sets `nearRadius` (float).
+    def near_radius=(value : Float32) : Float32
+      put(16, value)
+      value
+    end
+
+    # Sets `farRadius` (float).
+    def far_radius=(value : Float32) : Float32
+      put(20, value)
+      value
+    end
+
+    # Sets `orthographic` (float).
+    def orthographic=(value : Float32) : Float32
+      put(24, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `SSRParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct SSRParams
+    SIZE = 176
+
+    FIELDS = [
+      Field.new("viewProjection", "float4", 0, 4, {} of String => Array(Float64 | String)),
+      Field.new("inverseViewProjection", "float4", 64, 4, {} of String => Array(Float64 | String)),
+      Field.new("eye", "float3", 128, nil, {} of String => Array(Float64 | String)),
+      Field.new("maxSteps", "float", 140, nil, {} of String => Array(Float64 | String)),
+      Field.new("stepSize", "float", 144, nil, {} of String => Array(Float64 | String)),
+      Field.new("maxDistance", "float", 148, nil, {} of String => Array(Float64 | String)),
+      Field.new("thickness", "float", 152, nil, {} of String => Array(Float64 | String)),
+      Field.new("roughnessCutoff", "float", 156, nil, {} of String => Array(Float64 | String)),
+      Field.new("intensity", "float", 160, nil, {} of String => Array(Float64 | String)),
+      Field.new("edgeFade", "float", 164, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets element *index* of `viewProjection` (float4[4]).
+    def set_view_projection(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("viewProjection index #{index} outside 0...4") unless 0 <= index < 4
+      write_vector(0 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `viewProjection` and zeroes the rest.
+    def view_projection=(values : Indexable) : Indexable
+      raise ArgumentError.new("viewProjection holds 4 elements, not #{values.size}") if values.size > 4
+      @bytes[0, 64].fill(0_u8)
+      values.each_with_index { |value, index| set_view_projection(index, value) }
+      values
+    end
+
+    # Sets element *index* of `inverseViewProjection` (float4[4]).
+    def set_inverse_view_projection(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("inverseViewProjection index #{index} outside 0...4") unless 0 <= index < 4
+      write_vector(64 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `inverseViewProjection` and zeroes the rest.
+    def inverse_view_projection=(values : Indexable) : Indexable
+      raise ArgumentError.new("inverseViewProjection holds 4 elements, not #{values.size}") if values.size > 4
+      @bytes[64, 64].fill(0_u8)
+      values.each_with_index { |value, index| set_inverse_view_projection(index, value) }
+      values
+    end
+
+    # Sets `eye` (float3).
+    def eye=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(128, value, 3)
+      value
+    end
+
+    # Sets `maxSteps` (float).
+    def max_steps=(value : Float32) : Float32
+      put(140, value)
+      value
+    end
+
+    # Sets `stepSize` (float).
+    def step_size=(value : Float32) : Float32
+      put(144, value)
+      value
+    end
+
+    # Sets `maxDistance` (float).
+    def max_distance=(value : Float32) : Float32
+      put(148, value)
+      value
+    end
+
+    # Sets `thickness` (float).
+    def thickness=(value : Float32) : Float32
+      put(152, value)
+      value
+    end
+
+    # Sets `roughnessCutoff` (float).
+    def roughness_cutoff=(value : Float32) : Float32
+      put(156, value)
+      value
+    end
+
+    # Sets `intensity` (float).
+    def intensity=(value : Float32) : Float32
+      put(160, value)
+      value
+    end
+
+    # Sets `edgeFade` (float).
+    def edge_fade=(value : Float32) : Float32
+      put(164, value)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `TAAParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct TAAParams
+    SIZE = 32
+
+    FIELDS = [
+      Field.new("blendFactor", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("varianceGamma", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("sharpening", "float", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("motion", "float2", 16, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `blendFactor` (float).
+    def blend_factor=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `varianceGamma` (float).
+    def variance_gamma=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    # Sets `sharpening` (float).
+    def sharpening=(value : Float32) : Float32
+      put(8, value)
+      value
+    end
+
+    # Sets `motion` (float2).
+    def motion=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(16, value, 2)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `UpscaleParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct UpscaleParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("sharpness", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("mode", "float", 4, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `sharpness` (float).
+    def sharpness=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `mode` (float).
+    def mode=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `Lighting2DParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct Lighting2DParams
+    SIZE = 432
+
+    FIELDS = [
+      Field.new("lightCount", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("viewport", "float2", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("normalMap", "float", 16, nil, {} of String => Array(Float64 | String)),
+      Field.new("ambient", "float3", 32, nil, {} of String => Array(Float64 | String)),
+      Field.new("lightPlacement", "float4", 48, 8, {} of String => Array(Float64 | String)),
+      Field.new("lightColor", "float4", 176, 8, {} of String => Array(Float64 | String)),
+      Field.new("lightShape", "float4", 304, 8, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `lightCount` (float).
+    def light_count=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `viewport` (float2).
+    def viewport=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(8, value, 2)
+      value
+    end
+
+    # Sets `normalMap` (float).
+    def normal_map=(value : Float32) : Float32
+      put(16, value)
+      value
+    end
+
+    # Sets `ambient` (float3).
+    def ambient=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(32, value, 3)
+      value
+    end
+
+    # Sets element *index* of `lightPlacement` (float4[8]).
+    def set_light_placement(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("lightPlacement index #{index} outside 0...8") unless 0 <= index < 8
+      write_vector(48 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `lightPlacement` and zeroes the rest.
+    def light_placement=(values : Indexable) : Indexable
+      raise ArgumentError.new("lightPlacement holds 8 elements, not #{values.size}") if values.size > 8
+      @bytes[48, 128].fill(0_u8)
+      values.each_with_index { |value, index| set_light_placement(index, value) }
+      values
+    end
+
+    # Sets element *index* of `lightColor` (float4[8]).
+    def set_light_color(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("lightColor index #{index} outside 0...8") unless 0 <= index < 8
+      write_vector(176 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `lightColor` and zeroes the rest.
+    def light_color=(values : Indexable) : Indexable
+      raise ArgumentError.new("lightColor holds 8 elements, not #{values.size}") if values.size > 8
+      @bytes[176, 128].fill(0_u8)
+      values.each_with_index { |value, index| set_light_color(index, value) }
+      values
+    end
+
+    # Sets element *index* of `lightShape` (float4[8]).
+    def set_light_shape(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("lightShape index #{index} outside 0...8") unless 0 <= index < 8
+      write_vector(304 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `lightShape` and zeroes the rest.
+    def light_shape=(values : Indexable) : Indexable
+      raise ArgumentError.new("lightShape holds 8 elements, not #{values.size}") if values.size > 8
+      @bytes[304, 128].fill(0_u8)
+      values.each_with_index { |value, index| set_light_shape(index, value) }
+      values
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
 
   # Packs `Draw2D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw2D
