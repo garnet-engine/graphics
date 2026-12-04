@@ -111,4 +111,75 @@ describe Garnet::Graphics::FrameProfiler do
     renderer.frame_profiler.latest.should be_nil
     renderer.frame_profiler.frames.should eq(0_u64)
   end
+
+  it "reads the latest frame without allocating and builds dumps on demand" do
+    profiler = Garnet::Graphics::FrameProfiler.new("fake", dump_path: nil)
+    profiler.latest.should be_nil
+    profiler.enabled = true
+    timings = Garnet::Graphics::GPUTimings.new
+    timings.publish([Garnet::Graphics::GPUPassTiming.new("scene", 2.0), Garnet::Graphics::GPUPassTiming.new("bloom", 0.5)])
+    profiler.begin_frame
+    profiler.record_pass(Garnet::Graphics::RenderPassDump.new("scene", 64, 64, 1, "rgba8", 3, 4, 5_i64, 1.0))
+    profiler.record_pass(Garnet::Graphics::RenderPassDump.new("2d", 64, 64, 1, "rgba8", 1, 1, 2_i64, 0.5))
+    profiler.end_frame(timings).should be_true
+    profiler.end_frame(timings).should be_false
+    profiler.latest_frame.should eq(1_u64)
+    profiler.latest_gpu_milliseconds.should eq(2.5)
+    profiler.latest_cpu_milliseconds.should be >= 0.0
+    passes = [] of {String, Float64?}
+    profiler.each_latest_pass { |pass| passes << {pass.name, pass.gpu_milliseconds} }
+    passes.should eq([{"scene", 2.0}, {"2d", nil}, {"bloom", 0.5}])
+    dump = profiler.latest.should_not be_nil
+    # Built once per frame: a second call returns the same copy.
+    profiler.latest.should_not(be_nil).passes.should be(dump.passes)
+    dump.passes.map(&.name).should eq(["scene", "2d", "bloom"])
+
+    # The next frame reuses the buffers; the earlier dump keeps its copy.
+    profiler.begin_frame
+    profiler.record_pass(Garnet::Graphics::RenderPassDump.new("2d", 64, 64, 1, "rgba8", 1, 1, 2_i64, 0.5))
+    profiler.end_frame
+    dump.passes.size.should eq(3)
+    profiler.latest.should_not(be_nil).passes.map(&.name).should eq(["2d"])
+    profiler.latest_gpu_milliseconds.should be_nil
+
+    profiler.clear
+    profiler.latest.should be_nil
+    profiler.frames.should eq(2_u64)
+    profiler.each_latest_pass { raise "no passes after clear" }
+  end
+
+  it "records frames without allocating once its buffers have grown" do
+    profiler = Garnet::Graphics::FrameProfiler.new("fake", dump_path: nil)
+    profiler.enabled = true
+    timings = Garnet::Graphics::GPUTimings.new
+    timings.publish([Garnet::Graphics::GPUPassTiming.new("scene", 1.0), Garnet::Graphics::GPUPassTiming.new("ssao", 0.25),
+                     Garnet::Graphics::GPUPassTiming.new("2d", 0.5)])
+    mesh = Garnet::Graphics::Mesh3D.new(
+      Garnet::Graphics::Stream(Float32).new([0_f32, 0_f32, 0_f32, 1_f32, 0_f32, 0_f32, 0_f32, 1_f32, 0_f32]),
+      Garnet::Graphics::Stream(UInt32).new([0_u32, 1_u32, 2_u32]),
+    )
+    material = Garnet::Graphics::Material3D.new(Garnet::Color::WHITE)
+    draws = Array.new(6) { |index| Garnet::Graphics::Draw3D.new(mesh, Garnet::Math::Mat4.identity.translate(index.to_f32, 0_f32, 0_f32), material: material) }
+    frame = Garnet::Graphics::Frame3D.new(draws, Garnet::Math::Mat4.identity, Garnet::Graphics::RenderTarget.new(64, 64))
+    gpu_total = 0.0
+    triangles = 0_i64
+    record = -> do
+      profiler.begin_frame
+      count, instances, tris = profiler.stats_3d(frame)
+      profiler.record_pass(Garnet::Graphics::RenderPassDump.new("scene", 64, 64, 1, "rgba8", count, instances, tris, 0.1))
+      profiler.record_pass(Garnet::Graphics::RenderPassDump.new("2d", 64, 64, 1, "rgba8", 2, 2, 4_i64, 0.1))
+      profiler.end_frame(timings)
+      profiler.each_latest_pass { |pass| triangles += pass.triangles }
+      gpu_total += profiler.latest_gpu_milliseconds || 0.0
+      nil
+    end
+    10.times { record.call }
+    before = GC.stats.total_bytes
+    1000.times { record.call }
+    allocated = GC.stats.total_bytes - before
+    allocated.should eq(0)
+    profiler.frames.should eq(1010_u64)
+    triangles.should eq(1010_i64 * 10)
+    gpu_total.should be_close(1010 * 1.75, 1e-6)
+  end
 end
