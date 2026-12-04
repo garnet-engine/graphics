@@ -443,6 +443,12 @@
           "type": "float",
           "offset": 4,
           "size": 4
+        },
+        {
+          "name": "spacing",
+          "type": "float",
+          "offset": 8,
+          "size": 4
         }
       ]
     },
@@ -478,6 +484,12 @@
           "name": "knee",
           "type": "float",
           "offset": 4,
+          "size": 4
+        },
+        {
+          "name": "downsample",
+          "type": "float",
+          "offset": 8,
           "size": 4
         }
       ]
@@ -550,7 +562,7 @@
     },
     {
       "name": "ColorGradeParams",
-      "size": 48,
+      "size": 64,
       "fields": [
         {
           "name": "toneMap",
@@ -610,6 +622,12 @@
           "name": "vignetteRoundness",
           "type": "float",
           "offset": 44,
+          "size": 4
+        },
+        {
+          "name": "bloomIntensity",
+          "type": "float",
+          "offset": 48,
           "size": 4
         }
       ]

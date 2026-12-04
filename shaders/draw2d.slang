@@ -302,11 +302,16 @@ float4 colorMatrixFragment(Varyings input) : SV_Target {
     return finishDraw(float4(result.rgb * result.a, result.a), input);
 }
 
-// One axis of a Gaussian blur: its standard deviation in texels, and 1 for
-// horizontal.
+// One axis of a Gaussian blur: its standard deviation in taps, 1 for
+// horizontal, and the distance between taps in texture coordinates along
+// that axis (0 for one texel of the image). A spacing of one output texel
+// while drawing into a target half the image's size downsamples as it
+// blurs: each linear-filtered tap lands between four texels and averages
+// them, which is exactly a 2x2 downsample followed by the blur.
 public struct BlurParams {
     public float sigma;
     public float horizontal;
+    public float spacing;
 };
 
 [[vk::binding(4, 0)]] ConstantBuffer<BlurParams> blur;
@@ -320,7 +325,9 @@ float4 blurFragment(Varyings input) : SV_Target {
         float sigma = blur.sigma;
         int radius = int(ceil(3.0 * sigma));
         float2 size = float2(imageSize(image));
-        float2 direction = blur.horizontal == 1.0 ? float2(1.0 / size.x, 0.0) : float2(0.0, 1.0 / size.y);
+        bool horizontal = blur.horizontal == 1.0;
+        float step = blur.spacing > 0.0 ? blur.spacing : (horizontal ? 1.0 / size.x : 1.0 / size.y);
+        float2 direction = horizontal ? float2(step, 0.0) : float2(0.0, step);
         float4 result = float4(0.0);
         float total = 0.0;
         for (int i = -radius; i <= radius; i++) {
@@ -328,7 +335,7 @@ float4 blurFragment(Varyings input) : SV_Target {
             float2 at = uv + direction * float(i);
             total += weight;
             if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) continue;
-            result += premultiply(sampleImage(at), premultiplied()) * weight;
+            result += premultiply(sampleImageTop(at), premultiplied()) * weight;
         }
         c = result / total;
     }
@@ -392,18 +399,18 @@ float4 antialiasFragment(Varyings input) : SV_Target {
     return finishDraw((lb < low || lb > high) ? a : b, input);
 }
 
-// The luminance threshold and the width of its soft knee.
+// The luminance threshold, the width of its soft knee, and 1 to
+// downsample while thresholding (drawing into a smaller target).
 public struct BloomThresholdParams {
     public float threshold;
     public float knee;
+    public float downsample;
 };
 
 [[vk::binding(4, 0)]] ConstantBuffer<BloomThresholdParams> bloomThreshold;
 
-// Keeps the light above the threshold.
-[shader("fragment")]
-float4 bloomThresholdFragment(Varyings input) : SV_Target {
-    float4 c = effectInput(input);
+// The part of premultiplied *c* above the threshold.
+float4 bloomBright(float4 c) {
     float3 straight = c.a > 0.0 ? max(c.rgb / c.a, float3(0.0)) : float3(0.0);
     float luma = dot(straight, float3(0.2126, 0.7152, 0.0722));
     float threshold = bloomThreshold.threshold;
@@ -412,7 +419,34 @@ float4 bloomThresholdFragment(Varyings input) : SV_Target {
     soft = knee > 0.0 ? (soft * soft) / (4.0 * knee + 1e-5) : 0.0;
     float contribution = max(soft, luma - threshold);
     float scale = luma > 1e-5 ? contribution / luma : 0.0;
-    return finishDraw(float4(straight * scale * c.a, c.a), input);
+    return float4(straight * scale * c.a, c.a);
+}
+
+// Texel *at* of the image (rows top-down), clamped to its edges.
+float4 imageTexel(int2 at, int2 size) {
+    int2 clamped = clamp(at, int2(0), size - 1);
+    if (draw.sources.x != 0.0) clamped.y = size.y - 1 - clamped.y;
+    return premultiply(image.Load(int3(clamped, 0)), premultiplied());
+}
+
+// Keeps the light above the threshold. Downsampling, it thresholds the
+// four texels a linear sample at this pixel reads and blends them with the
+// sample's weights, so it equals thresholding at full size and then
+// downsampling with linear filtering, in one pass and without the
+// full-size target.
+[shader("fragment")]
+float4 bloomThresholdFragment(Varyings input) : SV_Target {
+    if (bloomThreshold.downsample > 0.5) {
+        int2 size = int2(imageSize(image));
+        float2 position = input.texcoord * float2(size) - 0.5;
+        float2 base = floor(position);
+        float2 f = position - base;
+        int2 at = int2(base);
+        float4 top = lerp(bloomBright(imageTexel(at, size)), bloomBright(imageTexel(at + int2(1, 0), size)), f.x);
+        float4 bottom = lerp(bloomBright(imageTexel(at + int2(0, 1), size)), bloomBright(imageTexel(at + int2(1, 1), size)), f.x);
+        return finishDraw(lerp(top, bottom, f.y), input);
+    }
+    return finishDraw(bloomBright(effectInput(input)), input);
 }
 
 // How much of the bloom to add.
@@ -422,14 +456,18 @@ public struct BloomCompositeParams {
 
 [[vk::binding(4, 0)]] ConstantBuffer<BloomCompositeParams> bloomComposite;
 
+// *c* with the bloom bound as the mask added, scaled by *intensity*.
+float4 addBloom(float4 c, float2 uv, float intensity) {
+    float4 b = premultiply(sampleMask(uv), maskPremultiplied());
+    float3 added = max(b.rgb, float3(0.0)) * intensity;
+    float peak = clamp(max(added.r, max(added.g, added.b)), 0.0, 1.0);
+    return float4(c.rgb + added, max(c.a, peak));
+}
+
 // Adds the bloom bound as the mask.
 [shader("fragment")]
 float4 bloomCompositeFragment(Varyings input) : SV_Target {
-    float4 c = effectInput(input);
-    float4 b = premultiply(sampleMask(input.texcoord), maskPremultiplied());
-    float3 added = max(b.rgb, float3(0.0)) * bloomComposite.intensity;
-    float peak = clamp(max(added.r, max(added.g, added.b)), 0.0, 1.0);
-    return finishDraw(float4(c.rgb + added, max(c.a, peak)), input);
+    return finishDraw(addBloom(effectInput(input), input.texcoord, bloomComposite.intensity), input);
 }
 
 // The strip LUT's size N (N slices of N by N), how much of the graded color
@@ -503,7 +541,10 @@ float4 vignetteFragment(Varyings input) : SV_Target {
 // first (by `exposure` and `curve`, as `ToneMapParams`); a zero
 // `lutIntensity` skips the LUT bound as the mask, and a zero
 // `vignetteIntensity` the vignette (their other fields as
-// `ColorLutParams` and `VignetteParams`).
+// `ColorLutParams` and `VignetteParams`). A positive `bloomIntensity`
+// first adds the bloom bound as the mask, as `bloomCompositeFragment`
+// does: the planner fuses a bloom's composite into the grade after it
+// when the grade has no LUT.
 public struct ColorGradeParams {
     public float toneMap;
     public float exposure;
@@ -515,6 +556,7 @@ public struct ColorGradeParams {
     public float vignetteSmoothness;
     public float3 vignetteColor;
     public float vignetteRoundness;
+    public float bloomIntensity;
 };
 
 [[vk::binding(4, 0)]] ConstantBuffer<ColorGradeParams> colorGrade;
@@ -525,6 +567,7 @@ public struct ColorGradeParams {
 [shader("fragment")]
 float4 colorGradeFragment(Varyings input) : SV_Target {
     float4 c = effectInput(input);
+    if (colorGrade.bloomIntensity > 0.0) c = addBloom(c, input.texcoord, colorGrade.bloomIntensity);
     bool toneMapped = colorGrade.toneMap > 0.5;
     if (c.a <= 0.0) return finishDraw(toneMapped ? float4(0.0) : c, input);
     float3 straight = c.rgb / c.a;

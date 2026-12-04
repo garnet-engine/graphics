@@ -718,7 +718,20 @@ An effect chain grades in one pass: each run of `ToneMap`, `ColorLUT` and
 `Vignette` in that order (zero-intensity LUTs and vignettes are skipped)
 draws as one `ColorGrade`, with no intermediate targets. A lone step keeps
 its own stage, so its output is unchanged; a fused run matches the steps
-drawn in turn up to the 8-bit rounding the intermediate targets added.
+drawn in turn up to the 8-bit rounding the intermediate targets added. A
+`Bloom` right before such a grade (one without a LUT, which needs the
+secondary texture the bloom takes) adds its pyramid inside the grade pass
+instead of in a composite pass of its own, within 1 LSB of drawing them
+apart. Pass `EffectChain.new(effects, fuse_color_grade: false)` to draw every
+step with its own stage, as when comparing against a reference.
+
+`Bloom` builds each pyramid level in two passes. The first level thresholds
+while downsampling: it thresholds the four texels a linear sample reads and
+blends them with the sample's weights, which equals thresholding at full
+size and downsampling. Each later level downsamples in its horizontal blur,
+whose taps sit one output texel apart so each linear tap averages a 2x2 block
+of the level before. Five levels take 16 passes instead of 21, and the
+output is byte-identical on Metal, OpenGL and Vulkan.
 
 ### PBR Projected Decals (`garnet-decal-v1`)
 

@@ -100,7 +100,7 @@ module Garnet::Graphics
       when Antialias
         Bytes.empty
       when ColorGrade
-        unmasked(material, "Color grade") if effect.lut
+        unmasked(material, "Color grade") if effect.lut || effect.bloom
         color_grade_params(effect)
       when BlendPass
         unmasked(material, "Blend")
@@ -121,11 +121,13 @@ module Garnet::Graphics
         block = @blur.clear
         block.sigma = effect.sigma
         block.horizontal = flag(effect.horizontal?)
+        block.spacing = effect.spacing
         block.bytes
       when BloomExtractPass
         block = @bloom_threshold.clear
         block.threshold = effect.threshold
         block.knee = effect.knee
+        block.downsample = flag(effect.downsample?)
         block.bytes
       when BloomCombinePass
         unmasked(material, "Bloom")
@@ -215,7 +217,7 @@ module Garnet::Graphics
       4.times { |index| block.set_offsets(index, offsets.to_slice[index * 4, 4]) }
     end
 
-    # The fused grade's steps; a missing LUT or vignette has zero intensity.
+    # The fused grade's steps; a missing LUT, vignette or bloom has zero intensity.
     private def color_grade_params(grade : ColorGrade) : Bytes
       block = @color_grade.clear
       if tone_map = grade.tone_map
@@ -235,6 +237,7 @@ module Garnet::Graphics
         block.vignette_color = StaticArray[color.red, color.green, color.blue]
         block.vignette_roundness = vignette.roundness
       end
+      block.bloom_intensity = grade.bloom_intensity if grade.bloom
       block.bytes
     end
 

@@ -69,7 +69,7 @@ module Garnet::Graphics
       when BloomCombinePass            then pass.bloom
       when DepthOfField                then pass.depth
       when ColorLUT                    then pass.lut
-      when ColorGrade                  then pass.lut.try(&.lut)
+      when ColorGrade                  then pass.lut.try(&.lut) || pass.bloom
       when SSRPass                     then pass.depth
       when TAAPass                     then pass.history
       when Lighting2DPass              then pass.normal_map
