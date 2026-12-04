@@ -79,10 +79,21 @@ module Garnet::Graphics
     end
   end
 
+  # Image effects applied in order to a drawing (`Recorder#effects`).
+  #
+  # By default the pass planner fuses each run of `ToneMap`, `ColorLUT` and
+  # `Vignette` in that order into one `ColorGrade` pass, and a `Bloom`'s
+  # final composite into the grade that follows it when that grade has no
+  # LUT. Fused results match the steps drawn in turn up to their
+  # intermediate targets' rounding. Pass `fuse_color_grade: false` to draw
+  # every step with its own stage instead, as when comparing against a
+  # reference or isolating one step.
   class EffectChain
     @effects : Array(ImageEffect)
+    # Whether the pass planner fuses grade steps (see the type docs).
+    getter? fuse_color_grade : Bool
 
-    def initialize(effects : Enumerable(ImageEffect))
+    def initialize(effects : Enumerable(ImageEffect), *, @fuse_color_grade : Bool = true)
       @effects = effects.to_a.dup
     end
 
@@ -99,12 +110,20 @@ module Garnet::Graphics
   end
 
   # One axis of the separable Gaussian kernel, produced by the pass planner.
+  # *sigma* is in taps, and *spacing* the distance between taps in texture
+  # coordinates along the axis (0 for one input texel). Drawn into a target
+  # half the input's size with a spacing of one output texel, the blur also
+  # downsamples: each linear-filtered tap averages a 2x2 block, exactly as a
+  # separate downsampling pass would.
   class BlurPass < ImageEffect
     getter sigma : Float32
     getter? horizontal : Bool
+    getter spacing : Float32
 
-    def initialize(@sigma, @horizontal)
+    def initialize(@sigma, @horizontal, spacing : Number = 0_f32)
+      @spacing = spacing.to_f32
       raise ArgumentError.new("Blur pass sigma must be finite within 0..64") unless sigma.finite? && 0 <= sigma <= 64
+      raise ArgumentError.new("Blur pass spacing must be finite and nonnegative") unless @spacing.finite? && @spacing >= 0
     end
   end
 
@@ -159,11 +178,15 @@ module Garnet::Graphics
   end
 
   # Bright-pass extraction pass produced by the pass planner for `Bloom`.
+  # With *downsample* it draws into a target smaller than its input and
+  # thresholds before filtering, which equals thresholding at full size and
+  # then downsampling.
   class BloomExtractPass < ImageEffect
     getter threshold : Float32
     getter knee : Float32
+    getter? downsample : Bool
 
-    def initialize(@threshold : Float32, @knee : Float32)
+    def initialize(@threshold : Float32, @knee : Float32, *, @downsample : Bool = false)
       unless threshold.finite? && threshold >= 0 && knee.finite? && knee >= 0
         raise ArgumentError.new("Bloom extract threshold and knee must be finite and nonnegative")
       end
@@ -379,13 +402,26 @@ module Garnet::Graphics
   # draw and no intermediate targets; its result matches running the steps
   # in turn up to the intermediate targets' rounding. Put one in a chain to
   # fuse the steps explicitly.
+  #
+  # With *bloom*, the grade first adds that bloom pyramid times
+  # *bloom_intensity*, as `BloomCombinePass` does: the planner fuses a
+  # `Bloom`'s final composite into the grade after it this way. Both read
+  # the effect's secondary texture, so a grade with a bloom has no LUT.
   class ColorGrade < ImageEffect
     getter tone_map : ToneMap?
     getter lut : ColorLUT?
     getter vignette : Vignette?
+    getter bloom : Texture?
+    getter bloom_intensity : Float32
 
-    def initialize(*, @tone_map : ToneMap? = nil, @lut : ColorLUT? = nil, @vignette : Vignette? = nil)
+    def initialize(*, @tone_map : ToneMap? = nil, @lut : ColorLUT? = nil, @vignette : Vignette? = nil,
+                   @bloom : Texture? = nil, bloom_intensity : Number = 0_f32)
+      @bloom_intensity = bloom_intensity.to_f32
       raise ArgumentError.new("A color grade needs a tone map, LUT or vignette") unless tone_map || lut || vignette
+      raise ArgumentError.new("A color grade cannot add a bloom and apply a LUT") if bloom && lut
+      unless @bloom_intensity.finite? && @bloom_intensity >= 0
+        raise ArgumentError.new("Color grade bloom intensity must be finite and nonnegative")
+      end
     end
   end
 

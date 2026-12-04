@@ -147,7 +147,10 @@ describe G2D::Draw2DUniforms do
     vignette = params.call(G2D::Vignette.new(intensity: 0.5, smoothness: 0.25, roundness: 0.75, color: Garnet::Color.new(0.1_f32, 0.2_f32, 0.3_f32)))
     vignette.size.should eq(Draw2DShaders::VignetteParams::SIZE)
     floats(vignette, 0, 6).should eq([0.1_f32, 0.2_f32, 0.3_f32, 0.5_f32, 0.25_f32, 0.75_f32])
-    floats(params.call(G2D::BlurPass.new(3_f32, true)), 0, 2).should eq([3_f32, 1_f32])
+    floats(params.call(G2D::BlurPass.new(3_f32, true)), 0, 3).should eq([3_f32, 1_f32, 0_f32])
+    floats(params.call(G2D::BlurPass.new(2_f32, false, 0.125)), 0, 3).should eq([2_f32, 0_f32, 0.125_f32])
+    floats(params.call(G2D::BloomExtractPass.new(1.5_f32, 0.5_f32, downsample: true)), 0, 3).should eq([1.5_f32, 0.5_f32, 1_f32])
+    floats(params.call(G2D::BloomExtractPass.new(1.5_f32, 0.5_f32)), 0, 3).should eq([1.5_f32, 0.5_f32, 0_f32])
     params.call(G2D::Antialias.new).should be_empty
     coefficients = Array.new(20, &.to_f32)
     floats(params.call(G2D::ColorMatrix.new(coefficients)), 0, 20).should eq(coefficients)
@@ -161,6 +164,9 @@ describe G2D::Draw2DUniforms do
     graded.size.should eq(Draw2DShaders::ColorGradeParams::SIZE)
     floats(graded, 0, 12).should eq([1_f32, 2_f32, 1_f32, 0.5_f32, 4_f32, 1_f32, 0.5_f32, 0.25_f32, 0.1_f32, 0.2_f32, 0.3_f32, 0.75_f32])
     floats(params.call(G2D::ColorGrade.new(vignette: G2D::Vignette.new)), 0, 6).all?(&.zero?).should be_true
+    bloomed = G2D::ColorGrade.new(tone_map: G2D::ToneMap.new, bloom: G2D::Drawing.white, bloom_intensity: 0.2)
+    floats(params.call(bloomed), 48, 1).should eq([0.2_f32])
+    floats(params.call(G2D::ColorGrade.new(tone_map: G2D::ToneMap.new)), 48, 1).should eq([0_f32])
   end
 
   it "packs SSR's matrices column by column and 2D lights per field" do

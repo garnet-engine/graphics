@@ -941,8 +941,9 @@ module Garnet::Graphics
       # stretched back over the target when it's laid down.
       reduction = 1
       index = 0
+      fuse = operation.chain.fuse_color_grade?
       while index < effects.size
-        effect, index = next_effect(effects, index)
+        effect, index = fuse ? next_effect(effects, index) : {effects[index], index + 1}
         case effect
         when GaussianBlur
           sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
@@ -961,7 +962,18 @@ module Garnet::Graphics
         when ColorMatrix
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when Bloom
-          content = apply_bloom(content, reduced(work_target, reduction), effect)
+          if fuse && effect.intensity > 0_f32 && index < effects.size &&
+             (graded = bloom_grade(*next_effect(effects, index)))
+            # The bloom's composite happens in the grade after it.
+            grade, index = graded
+            accum, levels = bloom_pyramid(content, reduced(work_target, reduction), effect)
+            fused = ColorGrade.new(tone_map: grade.tone_map, vignette: grade.vignette, bloom: accum,
+              bloom_intensity: effect.intensity / levels)
+            work_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8) if fused.tone_map
+            content = render_transient([effect_draw(content, fused)], reduced(work_target, reduction))
+          else
+            content = apply_bloom(content, reduced(work_target, reduction), effect)
+          end
         when DepthOfField
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when DepthOfField3D
@@ -1028,6 +1040,18 @@ module Garnet::Graphics
       {ColorGrade.new(tone_map: tone_map, lut: lut, vignette: vignette), index}
     end
 
+    # The grade (and the index after it) a bloom's composite can fuse into:
+    # a tone map, a vignette that changes something, or a grade of those,
+    # but not a LUT, which needs the secondary texture the bloom takes.
+    private def bloom_grade(effect : ImageEffect, after : Int32) : {ColorGrade, Int32}?
+      case effect
+      when ToneMap  then {ColorGrade.new(tone_map: effect), after}
+      when Vignette then {ColorGrade.new(vignette: effect), after} if effect.intensity > 0_f32
+      when ColorGrade
+        {effect, after} unless effect.lut || effect.bloom
+      end
+    end
+
     # A grade step's place in a fused `ColorGrade`, or nil for other effects.
     private def grade_rank(effect : ImageEffect) : Int32?
       case effect
@@ -1078,35 +1102,51 @@ module Garnet::Graphics
       bloom_mark = transient_targets.checkpoint
       result = content
       begin
-        # Extract luminance above threshold at full resolution so small bright
-        # highlights aren't diluted before thresholding.
-        bright = render_transient([effect_draw(content, BloomExtractPass.new(bloom.threshold, bloom.knee))], target)
-        mips = [] of Texture
-        current = bright
-        mip_w, mip_h = target.width, target.height
-        bloom.levels.times do |level|
-          next_w = {mip_w // 2, 1}.max
-          next_h = {mip_h // 2, 1}.max
-          break if level > 0 && next_w == mip_w && next_h == mip_h
-          mip_w, mip_h = next_w, next_h
-          mip_target = RenderTarget.new(mip_w, mip_h, format: target.format)
-          down = render_transient([surface_draw(current)], mip_target)
-          horiz = render_transient([effect_draw(down, BlurPass.new(bloom.radius, true))], mip_target)
-          blurred = render_transient([effect_draw(horiz, BlurPass.new(bloom.radius, false))], mip_target)
-          mips << blurred
-          current = blurred
-        end
-        accum = mips.last
-        (mips.size - 2).downto(0) do |i|
-          level_tex = mips[i]
-          level_target = RenderTarget.new(level_tex.width, level_tex.height, format: target.format)
-          accum = render_transient([effect_draw(level_tex, BloomCombinePass.new(accum, 1_f32))], level_target)
-        end
-        result = render_transient([effect_draw(content, BloomCombinePass.new(accum, bloom.intensity / mips.size))], target)
+        accum, levels = bloom_pyramid(content, target, bloom)
+        result = render_transient([effect_draw(content, BloomCombinePass.new(accum, bloom.intensity / levels))], target)
         result
       ensure
         transient_targets.release_since(bloom_mark, keep: result)
       end
+    end
+
+    # Builds *bloom*'s blurred pyramid of *content*'s highlights and returns
+    # it recombined (not yet added to *content*) with its number of levels.
+    #
+    # Each level is half the size of the one before. The first thresholds
+    # while downsampling, which equals thresholding at full size (so small
+    # highlights aren't diluted first) and then downsampling. The other
+    # levels downsample in their horizontal blur, whose taps sit an output
+    # texel apart and average a 2x2 block of the level before. So each level
+    # takes two passes, plus the threshold, instead of a downsample and two
+    # blurs.
+    private def bloom_pyramid(content : Texture, target : RenderTarget, bloom : Bloom) : {Texture, Int32}
+      mips = [] of Texture
+      current = content
+      mip_w, mip_h = target.width, target.height
+      bloom.levels.times do |level|
+        next_w = {mip_w // 2, 1}.max
+        next_h = {mip_h // 2, 1}.max
+        break if level > 0 && next_w == mip_w && next_h == mip_h
+        mip_w, mip_h = next_w, next_h
+        mip_target = RenderTarget.new(mip_w, mip_h, format: target.format)
+        horiz = if level == 0
+                  bright = render_transient([effect_draw(content, BloomExtractPass.new(bloom.threshold, bloom.knee, downsample: true))], mip_target)
+                  render_transient([effect_draw(bright, BlurPass.new(bloom.radius, true))], mip_target)
+                else
+                  render_transient([effect_draw(current, BlurPass.new(bloom.radius, true, 1_f32 / mip_w))], mip_target)
+                end
+        blurred = render_transient([effect_draw(horiz, BlurPass.new(bloom.radius, false))], mip_target)
+        mips << blurred
+        current = blurred
+      end
+      accum = mips.last
+      (mips.size - 2).downto(0) do |i|
+        level_tex = mips[i]
+        level_target = RenderTarget.new(level_tex.width, level_tex.height, format: target.format)
+        accum = render_transient([effect_draw(level_tex, BloomCombinePass.new(accum, 1_f32))], level_target)
+      end
+      {accum, mips.size}
     end
 
     # Blurs wider than this many pixels run at reduced resolution: a wide

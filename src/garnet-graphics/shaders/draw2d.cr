@@ -447,6 +447,7 @@ module Garnet::Graphics::Shaders::Draw2D
     FIELDS = [
       Field.new("sigma", "float", 0, nil, {} of String => Array(Float64 | String)),
       Field.new("horizontal", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("spacing", "float", 8, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -470,6 +471,12 @@ module Garnet::Graphics::Shaders::Draw2D
     # Sets `horizontal` (float).
     def horizontal=(value : Float32) : Float32
       put(4, value)
+      value
+    end
+
+    # Sets `spacing` (float).
+    def spacing=(value : Float32) : Float32
+      put(8, value)
       value
     end
 
@@ -523,6 +530,7 @@ module Garnet::Graphics::Shaders::Draw2D
     FIELDS = [
       Field.new("threshold", "float", 0, nil, {} of String => Array(Float64 | String)),
       Field.new("knee", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("downsample", "float", 8, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -546,6 +554,12 @@ module Garnet::Graphics::Shaders::Draw2D
     # Sets `knee` (float).
     def knee=(value : Float32) : Float32
       put(4, value)
+      value
+    end
+
+    # Sets `downsample` (float).
+    def downsample=(value : Float32) : Float32
+      put(8, value)
       value
     end
 
@@ -689,7 +703,7 @@ module Garnet::Graphics::Shaders::Draw2D
 
   # Packs `ColorGradeParams` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct ColorGradeParams
-    SIZE = 48
+    SIZE = 64
 
     FIELDS = [
       Field.new("toneMap", "float", 0, nil, {} of String => Array(Float64 | String)),
@@ -702,6 +716,7 @@ module Garnet::Graphics::Shaders::Draw2D
       Field.new("vignetteSmoothness", "float", 28, nil, {} of String => Array(Float64 | String)),
       Field.new("vignetteColor", "float3", 32, nil, {} of String => Array(Float64 | String)),
       Field.new("vignetteRoundness", "float", 44, nil, {} of String => Array(Float64 | String)),
+      Field.new("bloomIntensity", "float", 48, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -773,6 +788,12 @@ module Garnet::Graphics::Shaders::Draw2D
     # Sets `vignetteRoundness` (float).
     def vignette_roundness=(value : Float32) : Float32
       put(44, value)
+      value
+    end
+
+    # Sets `bloomIntensity` (float).
+    def bloom_intensity=(value : Float32) : Float32
+      put(48, value)
       value
     end
 
