@@ -651,7 +651,11 @@ to confirm the committed outputs are current. On Windows,
 `crystal run scripts/check_hlsl.cr` compiles every HLSL entry point with the
 Windows SDK's `fxc.exe` (`vs_5_1`/`ps_5_1`) and checks that each fragment
 stage links by register with its vertex stage (its program's own, or
-`mesh3dVertex` for the `Materials3D` programs); CI runs it. See the
+`mesh3dVertex` for the `Materials3D` programs), and that no entry point
+exceeds 4096 instruction slots; CI runs it. WARP, Direct3D 12's software
+rasterizer, returns wrong colours from pixel shaders much past that size, and
+fxc unrolls any loop that samples with implicit gradients, so loops that
+gather texels use `SampleLevel`. See the
 [shader compiler](../shader-compiler/README.md) for the translation rules and
 checks.
 

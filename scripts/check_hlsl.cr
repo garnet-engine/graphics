@@ -3,7 +3,8 @@
 # `D3DCompile`, then checks that each fragment stage links with the vertex
 # stage it is drawn with: every pixel shader input that the vertex stage
 # feeds must sit in the same register, with a component mask inside the
-# vertex output's. Exits non-zero on any failure.
+# vertex output's. Every entry point must also stay within `MAX_SLOTS`
+# instruction slots (see below). Exits non-zero on any failure.
 #
 #     crystal run scripts/check_hlsl.cr [-- <generated dir>]
 #
@@ -21,6 +22,13 @@ PROFILES = {"vertex" => "vs_5_1", "fragment" => "ps_5_1", "compute" => "cs_5_1"}
 # Pixel shader inputs the rasterizer generates rather than the vertex stage.
 GENERATED      = {"FFACE", "PRIMID", "SAMPLE", "COVERAGE"}
 DEFAULT_VERTEX = "mesh3dVertex"
+# The most instruction slots fxc may report for one entry point. WARP, the
+# software rasterizer the Direct3D 12 renderer and engine CI run on, returns
+# scrambled colours from pixel shaders past roughly 5000 slots: draw2dFragment
+# broke at 5470 and 5859 slots, after working at 4962. Keep clear of that edge.
+# A loop that samples with implicit gradients (`Sample`) is unrolled by fxc,
+# so gathers inside loops should sample a fixed level (`SampleLevel`).
+MAX_SLOTS = 4096
 
 # One row of an fxc signature table.
 record SignatureElement, name : String, index : Int32, mask : String, register : Int32, system_value : String do
@@ -40,6 +48,11 @@ def fxc_path : String
   pattern = Path[kits, "Windows Kits", "10", "bin", "*", "x64", "fxc.exe"].to_posix.to_s
   candidates = Dir.glob(pattern).sort_by { |candidate| File.basename(File.dirname(File.dirname(candidate))).split(".").map { |part| part.to_i? || 0 } }
   candidates.last? || abort "fxc.exe not found: install the Windows SDK, put fxc on PATH or set FXC"
+end
+
+# The instruction slots an fxc listing reports, or nil when it reports none.
+def instruction_slots(listing : String) : Int32?
+  listing.match(/Approximately (\d+) instruction slots used/).try(&.[1].to_i)
 end
 
 # The rows of the "Input signature" or "Output signature" table in an fxc listing.
@@ -90,8 +103,14 @@ begin
       status = Process.run(fxc, ["/nologo", "/T", profile, "/E", "main", "/O3", "/Fo", File::NULL, "/Fc", listing_path, source],
         output: output, error: output)
       if status.success?
-        puts "ok   #{profile} #{source}"
         listing = File.read(listing_path)
+        slots = instruction_slots(listing)
+        if slots && slots > MAX_SLOTS
+          failures += 1
+          puts "FAIL #{profile} #{source}: #{slots} instruction slots, over the #{MAX_SLOTS} budget"
+        else
+          puts "ok   #{profile} #{source} (#{slots || "?"} slots)"
+        end
         case stage
         when "vertex"
           outputs[name] = signature(listing, "Output")
@@ -125,4 +144,4 @@ ensure
 end
 checked = outputs.size + inputs.size + computes
 abort "#{failures} HLSL checks failed (#{checked} entry points)" if failures > 0
-puts "#{checked} HLSL entry points compile at shader model 5.1, and every fragment links with its vertex stage"
+puts "#{checked} HLSL entry points compile at shader model 5.1 within #{MAX_SLOTS} instruction slots, and every fragment links with its vertex stage"
