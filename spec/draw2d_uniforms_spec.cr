@@ -14,8 +14,8 @@ end
 
 describe G2D::Draw2DUniforms do
   it "lays the block out as the shader reads it" do
-    G2D::Draw2DUniforms::PAINT_OFFSET.should eq(144)
-    Draw2DShaders::Draw2D::SIZE.should eq(144 + 140 * 4)
+    Draw2DShaders::Draw2D::SIZE.should eq(144)
+    Draw2DShaders::Draw2D::FIELDS.map(&.name).should eq(%w[transform region tint flags sources target])
   end
 
   it "packs a draw's transform, region, tint, flags and clip conventions" do
@@ -48,65 +48,63 @@ describe G2D::Draw2DUniforms do
   it "packs gradient stops, offsets and the inverse paint transform" do
     stops = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(1, Garnet::Color::BLACK)]
     gradient = G2D::LinearGradient.new(0, 0, 10, 0, stops)
-    draw = G2D::Draw.new(G2D::Drawing::QUAD, white_material(gradient: gradient))
-    bytes = G2D::Draw2DUniforms.new.draw(draw, G2D::ImageInfo.new(1, 1))
-    floats(bytes, 144, 8).should eq([1_f32, gradient.spread.value.to_f32, 2_f32, gradient.interpolation.value.to_f32,
-                                     0_f32, 0_f32, 10_f32, 0_f32])
-    floats(bytes, 144 + 16 * 4, 8).should eq([1_f32, 1_f32, 1_f32, 1_f32, 0_f32, 0_f32, 0_f32, 1_f32])
-    floats(bytes, 144 + 80 * 4, 2).should eq([0_f32, 1_f32])
+    uniforms = G2D::Draw2DUniforms.new
+    uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material(gradient: gradient)), G2D::ImageInfo.new(1, 1))
+    bytes = uniforms.params
+    floats(bytes, 0, 8).should eq([1_f32, gradient.spread.value.to_f32, 2_f32, gradient.interpolation.value.to_f32,
+                                   0_f32, 0_f32, 10_f32, 0_f32])
+    floats(bytes, 16 * 4, 8).should eq([1_f32, 1_f32, 1_f32, 1_f32, 0_f32, 0_f32, 0_f32, 1_f32])
+    floats(bytes, 80 * 4, 4).should eq([0_f32, 1_f32, 0_f32, 0_f32])
   end
 
   it "clears the previous draw's paint" do
+    stops = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(1, Garnet::Color::BLACK)]
     uniforms = G2D::Draw2DUniforms.new
-    uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material(effect: G2D::BlurPass.new(2_f32, true))), G2D::ImageInfo.new(1, 1))
-    bytes = uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material), G2D::ImageInfo.new(1, 1))
-    floats(bytes, 144, 140).all?(&.zero?).should be_true
-  end
-
-  it "packs image effects into the effect slots" do
-    uniforms = G2D::Draw2DUniforms.new
-    uniforms.paint(white_material(effect: G2D::BlurPass.new(2_f32, true)))[116, 3].should eq([2_f32, 2_f32, 1_f32])
-    uniforms.paint(white_material(effect: G2D::Antialias.new))[116].should eq(6_f32)
+    uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material(gradient: G2D::LinearGradient.new(0, 0, 10, 0, stops))), G2D::ImageInfo.new(1, 1))
+    uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material), G2D::ImageInfo.new(1, 1))
+    uniforms.params.all?(&.zero?).should be_true
   end
 
   it "rejects coverage masks on effects that read the backdrop" do
     texture = G2D::Drawing.white
     material = white_material(mask: G2D::CoverageMask.new(texture), effect: G2D::BloomCombinePass.new(texture, 1_f32))
     expect_raises(ArgumentError, /Bloom passes cannot have a coverage mask/) do
-      G2D::Draw2DUniforms.new.paint(material)
+      G2D::Draw2DUniforms.new.params(material)
     end
+    lut = G2D::ColorLUT.new(G2D::Texture.new(G2D::ColorLUT.identity_image(2)))
+    graded = white_material(mask: G2D::CoverageMask.new(texture), effect: G2D::ColorGrade.new(lut: lut))
+    expect_raises(ArgumentError, /Color grade passes cannot have a coverage mask/) do
+      G2D::Draw2DUniforms.new.params(graded)
+    end
+    G2D::Draw2DUniforms.new.params(white_material(mask: G2D::CoverageMask.new(texture), effect: G2D::ColorGrade.new(tone_map: G2D::ToneMap.new)))
   end
 
   it "binds the same slots on every backend and builds every target" do
     shared = {"image" => 0, "maskImage" => 1, "draw" => 2, "vertexTint" => 3}
-    programs = [Draw2DShaders::BINDINGS, G2D::Shaders::Draw2DPost::BINDINGS, G2D::Shaders::Draw2DLegacy::BINDINGS]
+    programs = [Draw2DShaders::BINDINGS, G2D::Shaders::Draw2DPost::BINDINGS]
     programs.each do |bindings|
       bindings.reject { |_, binding| binding == G2D::Draw2DUniforms::PARAMS_BINDING }.should eq(shared)
     end
     G2D::Draw2DUniforms::PARAMS_BINDING.should eq(4)
     Draw2DShaders::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[paint blend displacement colorMatrix blur
-      toneMap bloomThreshold bloomComposite colorLut vignette])
+      toneMap bloomThreshold bloomComposite colorLut vignette colorGrade])
     G2D::Shaders::Draw2DPost::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[depthOfFieldParams ssr taa upscale lighting2d])
     Draw2DShaders::GL_BLOCKS.values.uniq!.should eq(["garnet_block2", "garnet_block4"])
-    G2D::Shaders::Draw2DLegacy::GL_BLOCKS.should eq({"draw" => "garnet_block2"})
     # One root signature: every program's registers are among Draw2D's.
     registers = Draw2DShaders::HLSL_REGISTERS.map { |register| register[1..] }.uniq!
     registers.should eq([{:cbv, 4, 0}, {:srv, 0, 0}, {:sampler, 0, 0}, {:srv, 1, 0}, {:sampler, 1, 0}, {:cbv, 2, 0}, {:srv, 3, 0}, {:sampler, 3, 0}])
-    (G2D::Shaders::Draw2DPost::HLSL_REGISTERS + G2D::Shaders::Draw2DLegacy::HLSL_REGISTERS).each do |register|
+    G2D::Shaders::Draw2DPost::HLSL_REGISTERS.each do |register|
       registers.should contain(register[1..])
     end
-    [G2D::Shaders::Draw2DPost::Draw2D::FIELDS, G2D::Shaders::Draw2DLegacy::Draw2D::FIELDS].each do |fields|
-      fields.map { |field| {field.name, field.type, field.offset, field.count} }
-        .should eq(Draw2DShaders::Draw2D::FIELDS.map { |field| {field.name, field.type, field.offset, field.count} })
-    end
+    G2D::Shaders::Draw2DPost::Draw2D::FIELDS.map { |field| {field.name, field.type, field.offset, field.count} }
+      .should eq(Draw2DShaders::Draw2D::FIELDS.map { |field| {field.name, field.type, field.offset, field.count} })
     Draw2DShaders::ENTRIES.map(&.name).should eq(["draw2dVertex", "draw2dFragment", "blendFragment", "displacementFragment",
                                                   "colorMatrixFragment", "blurFragment", "toneMapFragment", "antialiasFragment",
                                                   "bloomThresholdFragment", "bloomCompositeFragment", "colorLutFragment",
-                                                  "vignetteFragment", "presentVertex", "presentFragment"])
+                                                  "vignetteFragment", "colorGradeFragment", "presentVertex", "presentFragment"])
     G2D::Shaders::Draw2DPost::ENTRIES.map(&.name).should eq(["depthOfFieldFragment", "ssrFragment", "taaFragment",
                                                              "upscaleFragment", "lighting2dFragment"])
-    entries = Draw2DShaders::ENTRIES.map(&.as(G2D::Draw2DEntry)) + G2D::Shaders::Draw2DPost::ENTRIES.map(&.as(G2D::Draw2DEntry)) +
-              G2D::Shaders::Draw2DLegacy::ENTRIES.map(&.as(G2D::Draw2DEntry))
+    entries = Draw2DShaders::ENTRIES.map(&.as(G2D::Draw2DEntry)) + G2D::Shaders::Draw2DPost::ENTRIES.map(&.as(G2D::Draw2DEntry))
     entries.each do |entry|
       entry.spirv.should_not be_empty
       entry.metal.should contain(entry.metal_function)
@@ -115,7 +113,7 @@ describe G2D::Draw2DUniforms do
     end
   end
 
-  it "packs the draw path's gradient into its paint block as the legacy slots held it" do
+  it "packs a two-circle gradient's start circle beside its paint rows" do
     stops = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(0.5, Garnet::Color::BLACK),
              G2D::GradientStop.new(1, Garnet::Color.new(1_f32, 0_f32, 0_f32, 0.5_f32))]
     gradient = G2D::TwoCircleGradient.new(1, 2, 3, 4, 5, 6, stops)
@@ -124,8 +122,10 @@ describe G2D::Draw2DUniforms do
     uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, material), G2D::ImageInfo.new(1, 1))
     params = uniforms.params
     params.size.should eq(Draw2DShaders::Draw2DPaint::SIZE)
-    # The paint block keeps the legacy g[0..28] layout, slot for slot.
-    floats(params, 0, 116).should eq(uniforms.paint(material)[0, 116])
+    floats(params, 0, 28).should eq([3_f32, 0_f32, 3_f32, 0_f32, 4_f32, 5_f32, 6_f32, 3_f32, 1_f32, 0_f32, 0_f32, 1_f32,
+                                     0_f32, 1_f32, 0_f32, 2_f32, 1_f32, 1_f32, 1_f32, 1_f32, 0_f32, 0_f32, 0_f32, 1_f32,
+                                     1_f32, 0_f32, 0_f32, 0.5_f32])
+    floats(params, 80 * 4, 4).should eq([0_f32, 0.5_f32, 1_f32, 0_f32])
   end
 
   it "packs an image pattern into the paint block" do
@@ -134,8 +134,10 @@ describe G2D::Draw2DUniforms do
     material = G2D::Material.new(pattern)
     uniforms = G2D::Draw2DUniforms.new
     uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, material), G2D::ImageInfo.new(4, 2))
-    floats(uniforms.params, 0, 116).should eq(uniforms.paint(material)[0, 116])
-    floats(uniforms.params, 112 * 4, 4)[2].should eq(1_f32)
+    floats(uniforms.params, 0, 96).all?(&.zero?).should be_true
+    floats(uniforms.params, 96 * 4, 20).should eq([4_f32, 2_f32, pattern.extend_x.value.to_f32, pattern.extend_y.value.to_f32,
+                                                   1_f32, 0_f32, 0_f32, 0_f32, 0_f32, 1_f32, 0_f32, 0_f32,
+                                                   4_f32, 2_f32, 0_f32, 0_f32, 4_f32, 2_f32, 1_f32, 0_f32])
   end
 
   it "packs each effect's own parameter block" do
@@ -153,6 +155,12 @@ describe G2D::Draw2DUniforms do
     floats(params.call(lut), 0, 3).should eq([4_f32, 0.5_f32, 1_f32])
     taa = G2D::TAAPass.new(G2D::Drawing.white, G2D::TAA3D.new, 0.25_f32, -0.5_f32)
     floats(params.call(taa), 16, 2).should eq([0.25_f32, -0.5_f32])
+    grade = G2D::ColorGrade.new(tone_map: G2D::ToneMap.new(exposure: 2_f32, mode: G2D::ToneMap::Mode::Filmic), lut: lut,
+      vignette: G2D::Vignette.new(intensity: 0.5, smoothness: 0.25, roundness: 0.75, color: Garnet::Color.new(0.1_f32, 0.2_f32, 0.3_f32)))
+    graded = params.call(grade)
+    graded.size.should eq(Draw2DShaders::ColorGradeParams::SIZE)
+    floats(graded, 0, 12).should eq([1_f32, 2_f32, 1_f32, 0.5_f32, 4_f32, 1_f32, 0.5_f32, 0.25_f32, 0.1_f32, 0.2_f32, 0.3_f32, 0.75_f32])
+    floats(params.call(G2D::ColorGrade.new(vignette: G2D::Vignette.new)), 0, 6).all?(&.zero?).should be_true
   end
 
   it "packs SSR's matrices column by column and 2D lights per field" do
@@ -176,7 +184,7 @@ describe G2D::Draw2DUniforms do
     stops = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(1, Garnet::Color::BLACK)]
     material = white_material(gradient: G2D::LinearGradient.new(0, 0, 10, 0, stops), effect: G2D::Antialias.new)
     expect_raises(ArgumentError, /cannot have a gradient or pattern/) do
-      G2D::Draw2DUniforms.new.paint(material)
+      G2D::Draw2DUniforms.new.params(material)
     end
   end
 end
@@ -189,16 +197,9 @@ describe G2D::Draw2DFragment do
     G2D::Draw2DFragment.for(white_material(effect: G2D::BlurPass.new(2_f32, true))).should eq(G2D::Draw2DFragment::Blur)
     G2D::Draw2DFragment.for(white_material(effect: G2D::BloomCombinePass.new(texture, 1_f32))).should eq(G2D::Draw2DFragment::BloomComposite)
     G2D::Draw2DFragment.for(white_material(effect: G2D::UpscalerPass.new)).should eq(G2D::Draw2DFragment::Upscale)
+    G2D::Draw2DFragment.for(white_material(effect: G2D::ColorGrade.new(tone_map: G2D::ToneMap.new))).should eq(G2D::Draw2DFragment::ColorGrade)
     expect_raises(ArgumentError, /Unsupported material effect/) do
       G2D::Draw2DFragment.for(white_material(effect: G2D::GaussianBlur.new(2)))
-    end
-  end
-
-  it "numbers each stage as Draw2DUniforms numbers its effect" do
-    uniforms = G2D::Draw2DUniforms.new
-    {G2D::BlurPass.new(2_f32, true), G2D::Antialias.new, G2D::ToneMap.new, G2D::UpscalerPass.new}.each do |effect|
-      material = white_material(effect: effect)
-      uniforms.paint(material)[116].should eq(G2D::Draw2DFragment.for(material).value.to_f32)
     end
   end
 
@@ -208,14 +209,6 @@ describe G2D::Draw2DFragment do
     shaders.all?(&.stage.==(:fragment)).should be_true
     G2D::Draw2DFragment::Draw.shader.should eq(Draw2DShaders::DRAW2D_FRAGMENT)
     G2D::Draw2DFragment::SSR.shader.should eq(G2D::Shaders::Draw2DPost::SSR_FRAGMENT)
-  end
-
-  it "keeps each stage's legacy entry, which reads only the Draw2D block" do
-    G2D::Draw2DFragment.values.each do |stage|
-      stage.entry.name.should eq(stage.shader.name)
-      stage.entry.glsl.should_not contain("garnet_block4")
-      stage.shader.glsl.should contain("garnet_block4") unless stage.antialias?
-    end
-    G2D::Draw2DFragment::Draw.entry.should eq(G2D::Shaders::Draw2DLegacy::DRAW2D_FRAGMENT)
+    G2D::Draw2DFragment::ColorGrade.shader.should eq(Draw2DShaders::COLOR_GRADE_FRAGMENT)
   end
 end

@@ -654,10 +654,7 @@ the effects), which every stage reads at the one shared slot
 `Draw2DUniforms::PARAMS_BINDING`. `Draw2DFragment.for(material)` names the
 stage that draws a material, so a renderer keeps one pipeline layout and
 caches one pipeline per `Draw2DFragment#shader`, each paired with
-`DRAW2D_VERTEX`. (`Draw2DFragment#entry` returns the same stages from
-[shaders/draw2d_legacy.slang](shaders/draw2d_legacy.slang), which read
-everything from the old `Draw2D.g` slots, for renderers that do not upload
-`#params` yet; it goes once none need it.)
+`DRAW2D_VERTEX`.
 `Edges3D#uniforms` and `SSAO3D#uniforms` pack the screen passes' blocks. The outputs
 are committed, so building Garnet needs no shader compiler. Run the command
 after editing a `.slang` file, and `garnet shaders build graphics/shaders --check`
@@ -665,7 +662,7 @@ to confirm the committed outputs are current. On Windows,
 `crystal run scripts/check_hlsl.cr` compiles every HLSL entry point with the
 Windows SDK's `fxc.exe` (`vs_5_1`/`ps_5_1`) and checks that each fragment
 stage links by register with its vertex stage (its program's own,
-`draw2dVertex` for `draw2d_post` and `draw2d_legacy`, or `mesh3dVertex` for the `Materials3D`
+`draw2dVertex` for `draw2d_post`, or `mesh3dVertex` for the `Materials3D`
 programs), and that no entry point
 exceeds 4096 instruction slots; CI runs it. WARP, Direct3D 12's software
 rasterizer, returns wrong colours from pixel shaders much past that size, and
@@ -710,6 +707,12 @@ The image's top is +Y and its longitude seam starts at +X.
 3D LUTs (such as 33³ color grades), `ColorLUT.sample` performs matching CPU
 trilinear sampling, and `ColorLUTAsset` parses and validates `garnet-lut-v1`
 (`.lut.json`) descriptors.
+
+An effect chain grades in one pass: each run of `ToneMap`, `ColorLUT` and
+`Vignette` in that order (zero-intensity LUTs and vignettes are skipped)
+draws as one `ColorGrade`, with no intermediate targets. A lone step keeps
+its own stage, so its output is unchanged; a fused run matches the steps
+drawn in turn up to the 8-bit rounding the intermediate targets added.
 
 ### PBR Projected Decals (`garnet-decal-v1`)
 

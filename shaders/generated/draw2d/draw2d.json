@@ -53,6 +53,10 @@
       "stage": "fragment"
     },
     {
+      "name": "colorGradeFragment",
+      "stage": "fragment"
+    },
+    {
       "name": "presentVertex",
       "stage": "vertex"
     },
@@ -133,6 +137,13 @@
       "block": "VignetteParams"
     },
     {
+      "name": "colorGrade",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "ColorGradeParams"
+    },
+    {
       "name": "image",
       "kind": "sampler2d",
       "set": 0,
@@ -169,7 +180,8 @@
     "bloomThreshold": "garnet_block4",
     "bloomComposite": "garnet_block4",
     "colorLut": "garnet_block4",
-    "vignette": "garnet_block4"
+    "vignette": "garnet_block4",
+    "colorGrade": "garnet_block4"
   },
   "hlsl": {
     "shader_model": "5_1",
@@ -240,6 +252,13 @@
       },
       {
         "name": "vignette",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "colorGrade",
         "kind": "cbv",
         "register": "b4",
         "index": 4,
@@ -530,8 +549,74 @@
       ]
     },
     {
+      "name": "ColorGradeParams",
+      "size": 48,
+      "fields": [
+        {
+          "name": "toneMap",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "exposure",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "name": "curve",
+          "type": "float",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "lutIntensity",
+          "type": "float",
+          "offset": 12,
+          "size": 4
+        },
+        {
+          "name": "lutSize",
+          "type": "float",
+          "offset": 16,
+          "size": 4
+        },
+        {
+          "name": "lutSrgbInput",
+          "type": "float",
+          "offset": 20,
+          "size": 4
+        },
+        {
+          "name": "vignetteIntensity",
+          "type": "float",
+          "offset": 24,
+          "size": 4
+        },
+        {
+          "name": "vignetteSmoothness",
+          "type": "float",
+          "offset": 28,
+          "size": 4
+        },
+        {
+          "name": "vignetteColor",
+          "type": "float3",
+          "offset": 32,
+          "size": 12
+        },
+        {
+          "name": "vignetteRoundness",
+          "type": "float",
+          "offset": 44,
+          "size": 4
+        }
+      ]
+    },
+    {
       "name": "Draw2D",
-      "size": 704,
+      "size": 144,
       "fields": [
         {
           "name": "transform",
@@ -568,14 +653,6 @@
           "type": "float4",
           "offset": 128,
           "size": 16
-        },
-        {
-          "name": "g",
-          "type": "float4",
-          "offset": 144,
-          "size": 560,
-          "count": 35,
-          "stride": 16
         }
       ]
     }

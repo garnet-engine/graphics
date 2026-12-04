@@ -17,7 +17,6 @@
     "edges3d.slang",
     "ssao3d.slang",
     "draw2d.slang",
-    "draw2d_post.slang",
-    "draw2d_legacy.slang"
+    "draw2d_post.slang"
   ]
 }

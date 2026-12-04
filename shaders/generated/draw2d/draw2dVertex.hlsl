@@ -1,8 +1,3 @@
-struct _Array_std140_vector_float_4_35
-{
-    float4 data[35];
-};
-
 cbuffer Draw2D_std140 : register(b2, space0)
 {
     column_major float4x4 draw_transform : packoffset(c0);
@@ -11,7 +6,6 @@ cbuffer Draw2D_std140 : register(b2, space0)
     float4 draw_flags : packoffset(c6);
     float4 draw_sources : packoffset(c7);
     float4 draw_target : packoffset(c8);
-    _Array_std140_vector_float_4_35 draw_g : packoffset(c9);
 };
 
 Texture2D<float4> vertexTint : register(t3, space0);
@@ -53,20 +47,20 @@ uint2 spvTextureSize(Texture2D<float4> Tex, uint Level, out uint Param)
 
 void vert_main()
 {
-    float4 _233 = 1.0f.xxxx;
-    float3 _234 = 0.0f.xxx;
+    float4 _230 = 1.0f.xxxx;
+    float3 _231 = 0.0f.xxx;
     if (draw_sources.z != 0.0f)
     {
-        uint _216_dummy_parameter;
-        int2 _74 = int2(uint2(spvTextureSize(vertexTint, uint(0), _216_dummy_parameter)));
-        int _78 = max((_74.y / 2), 1);
-        int _86 = _74.x;
-        int2 at = int2(gl_VertexIndex - _86 * (gl_VertexIndex / _86), (gl_VertexIndex / _86) - _78 * ((gl_VertexIndex / _86) / _78));
-        _233 = vertexTint.Load(int3(int3(at, 0).xy, 0));
-        _234 = vertexTint.Load(int3(int3(at + int2(0, _78), 0).xy, 0)).xyz;
+        uint _213_dummy_parameter;
+        int2 _71 = int2(uint2(spvTextureSize(vertexTint, uint(0), _213_dummy_parameter)));
+        int _75 = max((_71.y / 2), 1);
+        int _83 = _71.x;
+        int2 at = int2(gl_VertexIndex - _83 * (gl_VertexIndex / _83), (gl_VertexIndex / _83) - _75 * ((gl_VertexIndex / _83) / _75));
+        _230 = vertexTint.Load(int3(int3(at, 0).xy, 0));
+        _231 = vertexTint.Load(int3(int3(at + int2(0, _75), 0).xy, 0)).xyz;
     }
-    float2 _231 = input_uv;
-    float2 _232 = input_position;
+    float2 _228 = input_uv;
+    float2 _229 = input_position;
     float2 local;
     if (draw_flags.x != 0.0f)
     {
@@ -76,22 +70,22 @@ void vert_main()
     {
         local = input_uv;
     }
-    float2 _230 = draw_region.xy + (local * draw_region.zw);
-    float4 _159 = mul(draw_transform, float4(input_position, 0.0f, 1.0f));
-    _159.y = _159.y * draw_target.x;
-    float4 position = _159;
+    float2 _227 = draw_region.xy + (local * draw_region.zw);
+    float4 _156 = mul(draw_transform, float4(input_position, 0.0f, 1.0f));
+    _156.y = _156.y * draw_target.x;
+    float4 position = _156;
     if (draw_target.y != 0.0f)
     {
-        float4 _174 = position;
-        _174.z = (_174.z + _174.w) * 0.5f;
-        position = _174;
+        float4 _171 = position;
+        _171.z = (_171.z + _171.w) * 0.5f;
+        position = _171;
     }
     gl_Position = position;
-    entryPointParam_draw2dVertex_texcoord = _230;
-    entryPointParam_draw2dVertex_maskcoord = _231;
-    entryPointParam_draw2dVertex_paintcoord = _232;
-    entryPointParam_draw2dVertex_lightColor = _233;
-    entryPointParam_draw2dVertex_darkColor = _234;
+    entryPointParam_draw2dVertex_texcoord = _227;
+    entryPointParam_draw2dVertex_maskcoord = _228;
+    entryPointParam_draw2dVertex_paintcoord = _229;
+    entryPointParam_draw2dVertex_lightColor = _230;
+    entryPointParam_draw2dVertex_darkColor = _231;
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)

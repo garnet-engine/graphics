@@ -33,9 +33,6 @@ public struct Draw2D {
     // x: multiplies clip-space y (-1 when framebuffer rows run downwards
     // in NDC, as on Vulkan), y: 1 maps clip depth from [-w, w] to [0, w].
     public float4 target;
-    // The parameters of every stage before each had its own block at
-    // binding 4. Only `draw2d_legacy.slang` reads them; they go when it does.
-    public float4 g[35];
 };
 
 [[vk::binding(0, 0)]] public Sampler2D image;
@@ -56,11 +53,6 @@ public struct Varyings {
     [[vk::location(3)]] public float4 lightColor : COLOR0;
     [[vk::location(4)]] public float3 darkColor : COLOR1;
 };
-
-// A legacy `g` slot (see `Draw2D.g`).
-public float4 g(int index) {
-    return draw.g[index];
-}
 
 public bool rotated() {
     return draw.flags.x != 0.0;
