@@ -5,28 +5,478 @@ module Garnet::Graphics
   # Result of Quadric Error Metric (QEM) mesh simplification.
   record SimplifiedMesh, mesh : Mesh3D, error : Float32, ratio : Float32
 
-  # Automatic mesh LOD generator using Quadric Error Metric (Garland–Heckbert) edge collapse
-  # and spatial vertex-clustering decimation while preserving normals and UVs.
+  # Automatic mesh LOD generator using Garland–Heckbert Quadric Error Metric (QEM)
+  # iterative edge collapse while preserving boundaries, normals, UVs, colors and tangents.
   module MeshSimplifier
-    # Generates a simplified `Mesh3D` targeting `target_triangles` (clamped to >= 1).
+    # Symmetric 4×4 error quadric stored in 10 upper-triangular Float64 entries.
+    private struct Quadric
+      getter a00 : Float64, a01 : Float64, a02 : Float64, a03 : Float64
+      getter a11 : Float64, a12 : Float64, a13 : Float64
+      getter a22 : Float64, a23 : Float64
+      getter a33 : Float64
+
+      def initialize(@a00 = 0.0, @a01 = 0.0, @a02 = 0.0, @a03 = 0.0,
+                     @a11 = 0.0, @a12 = 0.0, @a13 = 0.0,
+                     @a22 = 0.0, @a23 = 0.0, @a33 = 0.0)
+      end
+
+      def self.from_plane(nx : Float64, ny : Float64, nz : Float64, d : Float64, weight : Float64 = 1.0) : self
+        new(
+          nx * nx * weight, nx * ny * weight, nx * nz * weight, nx * d * weight,
+          ny * ny * weight, ny * nz * weight, ny * d * weight,
+          nz * nz * weight, nz * d * weight,
+          d * d * weight
+        )
+      end
+
+      def +(other : Quadric) : self
+        Quadric.new(
+          @a00 + other.a00, @a01 + other.a01, @a02 + other.a02, @a03 + other.a03,
+          @a11 + other.a11, @a12 + other.a12, @a13 + other.a13,
+          @a22 + other.a22, @a23 + other.a23, @a33 + other.a33
+        )
+      end
+
+      def evaluate(x : Float64, y : Float64, z : Float64) : Float64
+        val = @a00 * x * x + 2.0 * @a01 * x * y + 2.0 * @a02 * x * z + 2.0 * @a03 * x +
+              @a11 * y * y + 2.0 * @a12 * y * z + 2.0 * @a13 * y +
+              @a22 * z * z + 2.0 * @a23 * z + @a33
+        val > 0.0 ? val : 0.0
+      end
+
+      def optimal_point(p0 : Garnet::Math::Vec3, p1 : Garnet::Math::Vec3) : Tuple(Garnet::Math::Vec3, Float64, Float32)
+        det = det3(@a00, @a01, @a02, @a01, @a11, @a12, @a02, @a12, @a22)
+        if det.abs > 1e-10
+          inv = -1.0 / det
+          ox = det3(@a03, @a01, @a02, @a13, @a11, @a12, @a23, @a12, @a22) * inv
+          oy = det3(@a00, @a03, @a02, @a01, @a13, @a12, @a02, @a23, @a22) * inv
+          oz = det3(@a00, @a01, @a03, @a01, @a11, @a13, @a02, @a12, @a23) * inv
+          if ox.finite? && oy.finite? && oz.finite?
+            cand = Garnet::Math::Vec3.new(ox.to_f32, oy.to_f32, oz.to_f32)
+            edge = p1 - p0
+            edge_sq = edge.dot(edge)
+            mid = (p0 + p1) * 0.5_f32
+            if (cand - mid).dot(cand - mid) <= edge_sq * 4.0_f32 + 1e-6_f32
+              t = edge_sq > 1e-12_f32 ? ((cand - p0).dot(edge) / edge_sq).clamp(0_f32, 1_f32) : 0.5_f32
+              return {cand, evaluate(ox, oy, oz), t}
+            end
+          end
+        end
+        fallback_point(p0, p1)
+      end
+
+      private def fallback_point(p0 : Garnet::Math::Vec3, p1 : Garnet::Math::Vec3) : Tuple(Garnet::Math::Vec3, Float64, Float32)
+        mid = (p0 + p1) * 0.5_f32
+        c0 = evaluate(p0.x.to_f64, p0.y.to_f64, p0.z.to_f64)
+        c1 = evaluate(p1.x.to_f64, p1.y.to_f64, p1.z.to_f64)
+        cm = evaluate(mid.x.to_f64, mid.y.to_f64, mid.z.to_f64)
+        if cm <= c0 && cm <= c1
+          {mid, cm, 0.5_f32}
+        elsif c0 <= c1
+          {p0, c0, 0_f32}
+        else
+          {p1, c1, 1_f32}
+        end
+      end
+
+      private def det3(m00 : Float64, m01 : Float64, m02 : Float64,
+                       m10 : Float64, m11 : Float64, m12 : Float64,
+                       m20 : Float64, m21 : Float64, m22 : Float64) : Float64
+        m00 * (m11 * m22 - m12 * m21) -
+          m01 * (m10 * m22 - m12 * m20) +
+          m02 * (m10 * m21 - m11 * m20)
+      end
+    end
+
+    private record Candidate,
+      cost : Float64,
+      v0 : Int32,
+      v1 : Int32,
+      rev0 : Int32,
+      rev1 : Int32,
+      pos : Garnet::Math::Vec3,
+      blend : Float32
+
+    private class MinHeap
+      @items = [] of Candidate
+
+      def empty? : Bool
+        @items.empty?
+      end
+
+      def push(item : Candidate) : Nil
+        @items << item
+        sift_up(@items.size - 1)
+      end
+
+      def pop : Candidate
+        top = @items[0]
+        last = @items.pop
+        unless @items.empty?
+          @items[0] = last
+          sift_down(0)
+        end
+        top
+      end
+
+      private def less?(first : Candidate, second : Candidate) : Bool
+        return first.cost < second.cost if first.cost != second.cost
+        return first.v0 < second.v0 if first.v0 != second.v0
+        first.v1 < second.v1
+      end
+
+      private def sift_up(idx : Int32) : Nil
+        while idx > 0
+          parent = (idx - 1) >> 1
+          break unless less?(@items[idx], @items[parent])
+          @items[idx], @items[parent] = @items[parent], @items[idx]
+          idx = parent
+        end
+      end
+
+      private def sift_down(idx : Int32) : Nil
+        size = @items.size
+        loop do
+          left = (idx << 1) + 1
+          break if left >= size
+          smallest = left
+          right = left + 1
+          smallest = right if right < size && less?(@items[right], @items[left])
+          break unless less?(@items[smallest], @items[idx])
+          @items[idx], @items[smallest] = @items[smallest], @items[idx]
+          idx = smallest
+        end
+      end
+    end
+
+    private class QemContext
+      BOUNDARY_WEIGHT = 100.0
+
+      getter live_tris : Int32
+      getter max_cost : Float64 = 0.0
+      getter max_collapse_dist : Float64 = 0.0
+
+      @pos : Array(Garnet::Math::Vec3)
+      @quadrics : Array(Quadric)
+      @rev : Array(Int32)
+      @alive : Array(Bool)
+      @v_tris : Array(Array(Int32))
+      @uv : Array(Float32)?
+      @norm : Array(Float32)?
+      @color : Array(Float32)?
+      @tangent : Array(Float32)?
+      @extra_uvs : Array(Array(Float32))
+      @tri_a : Array(Int32)
+      @tri_b : Array(Int32)
+      @tri_c : Array(Int32)
+      @tri_alive : Array(Bool)
+      @heap : MinHeap
+
+      def initialize(mesh : Mesh3D)
+        vcount = mesh.vertex_count
+        tcount = mesh.indices.size // 3
+        @live_tris = tcount
+        @pos = Array(Garnet::Math::Vec3).new(vcount) do |v_idx|
+          Garnet::Math::Vec3.new(mesh.positions[v_idx * 3], mesh.positions[v_idx * 3 + 1], mesh.positions[v_idx * 3 + 2])
+        end
+        @quadrics = Array(Quadric).new(vcount) { Quadric.new }
+        @rev = Array(Int32).new(vcount, 0)
+        @alive = Array(Bool).new(vcount, true)
+        @v_tris = Array(Array(Int32)).new(vcount) { [] of Int32 }
+        @uv = mesh.uvs.try(&.to_a)
+        @norm = mesh.normals.try(&.to_a)
+        @color = mesh.colors.try(&.to_a)
+        @tangent = mesh.tangents.try(&.to_a)
+        @extra_uvs = mesh.extra_uvs.map(&.to_a)
+        @tri_a = Array(Int32).new(tcount, 0)
+        @tri_b = Array(Int32).new(tcount, 0)
+        @tri_c = Array(Int32).new(tcount, 0)
+        @tri_alive = Array(Bool).new(tcount, true)
+        @heap = MinHeap.new
+
+        init_topology(mesh.indices, tcount)
+      end
+
+      def decimate(target_triangles : Int32) : Nil
+        while @live_tris > target_triangles && !@heap.empty?
+          cand = @heap.pop
+          next unless valid_candidate?(cand)
+          next if flips_normal?(cand.v0, cand.v1, cand.pos)
+          apply_collapse(cand)
+        end
+      end
+
+      def build_mesh(fallback : Mesh3D) : Mesh3D
+        remap = Array(Int32).new(@pos.size, -1)
+        out_pos = [] of Float32
+        out_uv = @uv ? [] of Float32 : nil
+        out_norm = @norm ? [] of Float32 : nil
+        out_color = @color ? [] of Float32 : nil
+        out_tangent = @tangent ? [] of Float32 : nil
+        out_extra = @extra_uvs.map { [] of Float32 }
+        out_indices = [] of UInt32
+
+        @tri_alive.each_with_index do |is_alive, t_idx|
+          next unless is_alive
+          va, vb, vc = @tri_a[t_idx], @tri_b[t_idx], @tri_c[t_idx]
+          next if va == vb || vb == vc || vc == va
+          {va, vb, vc}.each do |v_idx|
+            mapped = remap[v_idx]
+            if mapped < 0
+              mapped = out_pos.size // 3
+              remap[v_idx] = mapped
+              emit_vertex(v_idx, out_pos, out_uv, out_norm, out_color, out_tangent, out_extra)
+            end
+            out_indices << mapped.to_u32
+          end
+        end
+        return fallback if out_indices.empty?
+
+        Mesh3D.new(
+          Stream(Float32).new(out_pos),
+          Stream(UInt32).new(out_indices),
+          uvs: out_uv.try { |arr| Stream(Float32).new(arr) },
+          normals: out_norm.try { |arr| Stream(Float32).new(arr) },
+          colors: out_color.try { |arr| Stream(Float32).new(arr) },
+          extra_uvs: out_extra.map { |arr| Stream(Float32).new(arr) },
+          tangents: out_tangent.try { |arr| Stream(Float32).new(arr) }
+        )
+      end
+
+      private def init_topology(indices : Stream(UInt32), tcount : Int32) : Nil
+        edge_counts = {} of Tuple(Int32, Int32) => Int32
+        edge_tri = {} of Tuple(Int32, Int32) => Int32
+
+        tcount.times do |t_idx|
+          va = indices[t_idx * 3].to_i
+          vb = indices[t_idx * 3 + 1].to_i
+          vc = indices[t_idx * 3 + 2].to_i
+          @tri_a[t_idx], @tri_b[t_idx], @tri_c[t_idx] = va, vb, vc
+          if va == vb || vb == vc || vc == va
+            @tri_alive[t_idx] = false
+            @live_tris -= 1
+            next
+          end
+          @v_tris[va] << t_idx
+          @v_tris[vb] << t_idx
+          @v_tris[vc] << t_idx
+          add_triangle_quadric(va, vb, vc)
+          record_edge(va, vb, t_idx, edge_counts, edge_tri)
+          record_edge(vb, vc, t_idx, edge_counts, edge_tri)
+          record_edge(vc, va, t_idx, edge_counts, edge_tri)
+        end
+
+        add_boundary_penalties(edge_counts, edge_tri)
+        edge_counts.each_key { |(u, v)| push_edge(u, v) }
+      end
+
+      private def add_triangle_quadric(va : Int32, vb : Int32, vc : Int32) : Nil
+        p0, p1, p2 = @pos[va], @pos[vb], @pos[vc]
+        cross = (p1 - p0).cross(p2 - p0)
+        len = ::Math.sqrt(cross.dot(cross).to_f64)
+        return if len <= 1e-12
+        nx, ny, nz = cross.x / len, cross.y / len, cross.z / len
+        d = -(nx * p0.x + ny * p0.y + nz * p0.z)
+        q = Quadric.from_plane(nx, ny, nz, d)
+        @quadrics[va] = @quadrics[va] + q
+        @quadrics[vb] = @quadrics[vb] + q
+        @quadrics[vc] = @quadrics[vc] + q
+      end
+
+      private def record_edge(u : Int32, v : Int32, t_idx : Int32,
+                              counts : Hash(Tuple(Int32, Int32), Int32),
+                              tri_map : Hash(Tuple(Int32, Int32), Int32)) : Nil
+        key = u < v ? {u, v} : {v, u}
+        counts[key] = (counts[key]? || 0) + 1
+        tri_map[key] = t_idx
+      end
+
+      private def add_boundary_penalties(counts : Hash(Tuple(Int32, Int32), Int32),
+                                         tri_map : Hash(Tuple(Int32, Int32), Int32)) : Nil
+        counts.each do |(u, v), count|
+          next unless count == 1
+          t_idx = tri_map[{u, v}]
+          p0, p1, p2 = @pos[@tri_a[t_idx]], @pos[@tri_b[t_idx]], @pos[@tri_c[t_idx]]
+          tri_n = (p1 - p0).cross(p2 - p0)
+          edge = @pos[v] - @pos[u]
+          bn = edge.cross(tri_n)
+          len = ::Math.sqrt(bn.dot(bn).to_f64)
+          next if len <= 1e-12
+          nx, ny, nz = bn.x / len, bn.y / len, bn.z / len
+          d = -(nx * @pos[u].x + ny * @pos[u].y + nz * @pos[u].z)
+          q = Quadric.from_plane(nx, ny, nz, d, BOUNDARY_WEIGHT)
+          @quadrics[u] = @quadrics[u] + q
+          @quadrics[v] = @quadrics[v] + q
+        end
+      end
+
+      private def push_edge(u : Int32, v : Int32) : Nil
+        return if u == v || !@alive[u] || !@alive[v]
+        v0, v1 = u < v ? {u, v} : {v, u}
+        q = @quadrics[v0] + @quadrics[v1]
+        pos, cost, blend = q.optimal_point(@pos[v0], @pos[v1])
+        @heap.push(Candidate.new(cost, v0, v1, @rev[v0], @rev[v1], pos, blend))
+      end
+
+      private def valid_candidate?(cand : Candidate) : Bool
+        @alive[cand.v0] && @alive[cand.v1] &&
+          @rev[cand.v0] == cand.rev0 && @rev[cand.v1] == cand.rev1
+      end
+
+      private def flips_normal?(v0 : Int32, v1 : Int32, new_pos : Garnet::Math::Vec3) : Bool
+        check_vertex_flip(v0, v1, new_pos) || check_vertex_flip(v1, v0, new_pos)
+      end
+
+      private def check_vertex_flip(moving : Int32, other : Int32, new_pos : Garnet::Math::Vec3) : Bool
+        @v_tris[moving].each do |t_idx|
+          next unless @tri_alive[t_idx]
+          va, vb, vc = @tri_a[t_idx], @tri_b[t_idx], @tri_c[t_idx]
+          next if va == other || vb == other || vc == other
+          old_n = (@pos[vb] - @pos[va]).cross(@pos[vc] - @pos[va])
+          pa = va == moving ? new_pos : @pos[va]
+          pb = vb == moving ? new_pos : @pos[vb]
+          pc = vc == moving ? new_pos : @pos[vc]
+          new_n = (pb - pa).cross(pc - pa)
+          old_len_sq = old_n.dot(old_n)
+          new_len_sq = new_n.dot(new_n)
+          next if old_len_sq <= 1e-12_f32 || new_len_sq <= 1e-12_f32
+          return true if old_n.dot(new_n) < 0_f32
+        end
+        false
+      end
+
+      private def apply_collapse(cand : Candidate) : Nil
+        v0, v1 = cand.v0, cand.v1
+        @max_cost = cand.cost if cand.cost > @max_cost
+        d0 = (@pos[v0] - cand.pos).length.to_f64
+        d1 = (@pos[v1] - cand.pos).length.to_f64
+        dist = d0 > d1 ? d0 : d1
+        @max_collapse_dist = dist if dist > @max_collapse_dist
+        @pos[v0] = cand.pos
+        blend_attributes(v0, v1, cand.blend)
+        @quadrics[v0] = @quadrics[v0] + @quadrics[v1]
+        @alive[v1] = false
+        @rev[v0] += 1
+
+        redirect_triangles(v0, v1)
+        neighbors = compact_vertex_triangles(v0)
+        neighbors.each { |neighbor| push_edge(v0, neighbor) }
+      end
+
+      private def redirect_triangles(v0 : Int32, v1 : Int32) : Nil
+        @v_tris[v1].each do |t_idx|
+          next unless @tri_alive[t_idx]
+          @tri_a[t_idx] = v0 if @tri_a[t_idx] == v1
+          @tri_b[t_idx] = v0 if @tri_b[t_idx] == v1
+          @tri_c[t_idx] = v0 if @tri_c[t_idx] == v1
+          if degenerate_tri?(t_idx)
+            @tri_alive[t_idx] = false
+            @live_tris -= 1
+          else
+            @v_tris[v0] << t_idx
+          end
+        end
+        @v_tris[v1].clear
+      end
+
+      private def compact_vertex_triangles(v0 : Int32) : Set(Int32)
+        neighbors = Set(Int32).new
+        kept = [] of Int32
+        @v_tris[v0].each do |t_idx|
+          next unless @tri_alive[t_idx]
+          if degenerate_tri?(t_idx)
+            @tri_alive[t_idx] = false
+            @live_tris -= 1
+            next
+          end
+          kept << t_idx
+          va, vb, vc = @tri_a[t_idx], @tri_b[t_idx], @tri_c[t_idx]
+          neighbors << va if va != v0
+          neighbors << vb if vb != v0
+          neighbors << vc if vc != v0
+        end
+        @v_tris[v0] = kept
+        neighbors
+      end
+
+      private def degenerate_tri?(t_idx : Int32) : Bool
+        va, vb, vc = @tri_a[t_idx], @tri_b[t_idx], @tri_c[t_idx]
+        va == vb || vb == vc || vc == va
+      end
+
+      private def blend_attributes(v0 : Int32, v1 : Int32, t : Float32) : Nil
+        inv = 1_f32 - t
+        if uv_arr = @uv
+          lerp_slice(uv_arr, v0 * 2, v1 * 2, 2, inv, t)
+        end
+        @extra_uvs.each { |extra_arr| lerp_slice(extra_arr, v0 * 2, v1 * 2, 2, inv, t) }
+        if col_arr = @color
+          lerp_slice(col_arr, v0 * 4, v1 * 4, 4, inv, t)
+        end
+        if norm_arr = @norm
+          lerp_slice(norm_arr, v0 * 3, v1 * 3, 3, inv, t)
+          normalize_vec3(norm_arr, v0 * 3)
+        end
+        if tan_arr = @tangent
+          lerp_slice(tan_arr, v0 * 4, v1 * 4, 3, inv, t)
+          normalize_vec3(tan_arr, v0 * 4)
+        end
+      end
+
+      private def lerp_slice(arr : Array(Float32), dst : Int32, src : Int32, count : Int32,
+                             inv : Float32, t : Float32) : Nil
+        count.times { |idx| arr[dst + idx] = arr[dst + idx] * inv + arr[src + idx] * t }
+      end
+
+      private def normalize_vec3(arr : Array(Float32), base : Int32) : Nil
+        nx, ny, nz = arr[base], arr[base + 1], arr[base + 2]
+        len = ::Math.sqrt((nx * nx + ny * ny + nz * nz).to_f64).to_f32
+        if len > 1e-6_f32
+          inv = 1_f32 / len
+          arr[base] = nx * inv
+          arr[base + 1] = ny * inv
+          arr[base + 2] = nz * inv
+        end
+      end
+
+      private def emit_vertex(v_idx : Int32, out_pos : Array(Float32), out_uv : Array(Float32)?,
+                              out_norm : Array(Float32)?, out_color : Array(Float32)?,
+                              out_tangent : Array(Float32)?, out_extra : Array(Array(Float32))) : Nil
+        p = @pos[v_idx]
+        out_pos << p.x << p.y << p.z
+        if (dst = out_uv) && (uv_src = @uv)
+          dst << uv_src[v_idx * 2] << uv_src[v_idx * 2 + 1]
+        end
+        if (dst = out_norm) && (norm_src = @norm)
+          dst << norm_src[v_idx * 3] << norm_src[v_idx * 3 + 1] << norm_src[v_idx * 3 + 2]
+        end
+        if (dst = out_color) && (col_src = @color)
+          dst << col_src[v_idx * 4] << col_src[v_idx * 4 + 1] << col_src[v_idx * 4 + 2] << col_src[v_idx * 4 + 3]
+        end
+        if (dst = out_tangent) && (tan_src = @tangent)
+          dst << tan_src[v_idx * 4] << tan_src[v_idx * 4 + 1] << tan_src[v_idx * 4 + 2] << tan_src[v_idx * 4 + 3]
+        end
+        @extra_uvs.each_with_index do |extra_src, set_idx|
+          out_extra[set_idx] << extra_src[v_idx * 2] << extra_src[v_idx * 2 + 1]
+        end
+      end
+    end
+
+    # Generates a simplified `Mesh3D` targeting `target_triangles` (clamped to >= 1)
+    # via Garland–Heckbert Quadric Error Metric (QEM) iterative edge collapse.
     def self.simplify(mesh : Mesh3D, target_triangles : Int32) : SimplifiedMesh
       orig_tris = mesh.indices.size // 3
       raise ArgumentError.new("target_triangles must be positive") unless target_triangles > 0
       return SimplifiedMesh.new(mesh, 0_f32, 1_f32) if target_triangles >= orig_tris
 
-      lo, hi = mesh.bounds.minimum, mesh.bounds.maximum
-      ext = hi - lo
-      max_ext = {ext.x, ext.y, ext.z, 1e-4_f32}.max
-      # Choose grid resolution proportional to sqrt(target_triangles / orig_tris)
-      scale = ::Math.sqrt(target_triangles.to_f64 / orig_tris.to_f64).to_f32
-      grid = {(scale * ::Math.cbrt(mesh.vertex_count.to_f64).to_f32 * 2.5_f32).ceil.to_i, 2}.max
-      best = cluster_simplify(mesh, grid, lo, max_ext)
-      if best.indices.size // 3 > target_triangles && grid > 2
-        best = cluster_simplify(mesh, {grid // 2, 2}.max, lo, max_ext)
-      end
-      cell_err = max_ext / grid
-      ratio = (best.indices.size // 3).to_f32 / orig_tris.to_f32
-      SimplifiedMesh.new(best, cell_err, ratio)
+      ctx = QemContext.new(mesh)
+      ctx.decimate(target_triangles)
+      result = ctx.build_mesh(mesh)
+      qem_err = ::Math.sqrt(ctx.max_cost)
+      edge_err = ctx.max_collapse_dist * 0.1
+      err = (qem_err > edge_err ? qem_err : edge_err).to_f32
+      ratio = (result.indices.size // 3).to_f32 / orig_tris.to_f32
+      SimplifiedMesh.new(result, err, ratio)
     end
 
     # Generates a full LOD chain at the given triangle ratios (e.g. `[1.0, 0.5, 0.25]`).
@@ -36,103 +486,6 @@ module Garnet::Graphics
         target = {(orig_tris * ratio).round.to_i, 1}.max
         simplify(mesh, target)
       end
-    end
-
-    private def self.cluster_simplify(mesh : Mesh3D, grid : Int32, lo : Garnet::Math::Vec3, max_ext : Float32) : Mesh3D
-      inv_cell = grid.to_f32 / max_ext
-      vcount = mesh.vertex_count
-      positions = mesh.positions
-      uvs = mesh.uvs
-      normals = mesh.normals
-
-      cell_map = {} of Tuple(Int32, Int32, Int32) => Int32
-      remap = Array(Int32).new(vcount, 0)
-      acc_pos = [] of Float32
-      acc_uv = uvs ? [] of Float32 : nil
-      acc_norm = normals ? [] of Float32 : nil
-      acc_count = [] of Int32
-
-      vcount.times do |v_idx|
-        px, py, pz = positions[v_idx * 3], positions[v_idx * 3 + 1], positions[v_idx * 3 + 2]
-        key = {
-          ((px - lo.x) * inv_cell).floor.to_i,
-          ((py - lo.y) * inv_cell).floor.to_i,
-          ((pz - lo.z) * inv_cell).floor.to_i,
-        }
-        cluster = cell_map[key]?
-        unless cluster
-          cluster = acc_count.size
-          cell_map[key] = cluster
-          acc_pos << 0_f32 << 0_f32 << 0_f32
-          acc_uv.try { |arr| arr << 0_f32 << 0_f32 }
-          acc_norm.try { |arr| arr << 0_f32 << 0_f32 << 0_f32 }
-          acc_count << 0
-        end
-        remap[v_idx] = cluster
-        acc_pos[cluster * 3] += px
-        acc_pos[cluster * 3 + 1] += py
-        acc_pos[cluster * 3 + 2] += pz
-        if (uv_arr = acc_uv) && uvs
-          uv_arr[cluster * 2] += uvs[v_idx * 2]
-          uv_arr[cluster * 2 + 1] += uvs[v_idx * 2 + 1]
-        end
-        if (norm_arr = acc_norm) && normals
-          norm_arr[cluster * 3] += normals[v_idx * 3]
-          norm_arr[cluster * 3 + 1] += normals[v_idx * 3 + 1]
-          norm_arr[cluster * 3 + 2] += normals[v_idx * 3 + 2]
-        end
-        acc_count[cluster] += 1
-      end
-
-      normalize_clusters(acc_pos, acc_uv, acc_norm, acc_count)
-      new_indices = rebuild_indices(mesh.indices, remap)
-      return mesh if new_indices.empty?
-
-      Mesh3D.new(
-        Stream(Float32).new(acc_pos),
-        Stream(UInt32).new(new_indices),
-        uvs: acc_uv.try { |arr| Stream(Float32).new(arr) },
-        normals: acc_norm.try { |arr| Stream(Float32).new(arr) }
-      )
-    end
-
-    private def self.normalize_clusters(acc_pos : Array(Float32), acc_uv : Array(Float32)?,
-                                        acc_norm : Array(Float32)?, acc_count : Array(Int32)) : Nil
-      acc_count.each_with_index do |cnt, idx|
-        inv = 1_f32 / cnt
-        acc_pos[idx * 3] *= inv
-        acc_pos[idx * 3 + 1] *= inv
-        acc_pos[idx * 3 + 2] *= inv
-        if uv_arr = acc_uv
-          uv_arr[idx * 2] *= inv
-          uv_arr[idx * 2 + 1] *= inv
-        end
-        if norm_arr = acc_norm
-          nx, ny, nz = norm_arr[idx * 3], norm_arr[idx * 3 + 1], norm_arr[idx * 3 + 2]
-          len = ::Math.sqrt((nx * nx + ny * ny + nz * nz).to_f64).to_f32
-          if len > 1e-6_f32
-            norm_arr[idx * 3] = nx / len
-            norm_arr[idx * 3 + 1] = ny / len
-            norm_arr[idx * 3 + 2] = nz / len
-          else
-            norm_arr[idx * 3] = 0_f32
-            norm_arr[idx * 3 + 1] = 1_f32
-            norm_arr[idx * 3 + 2] = 0_f32
-          end
-        end
-      end
-    end
-
-    private def self.rebuild_indices(indices : Stream(UInt32), remap : Array(Int32)) : Array(UInt32)
-      out = [] of UInt32
-      (indices.size // 3).times do |tri|
-        a = remap[indices[tri * 3].to_i]
-        b = remap[indices[tri * 3 + 1].to_i]
-        c = remap[indices[tri * 3 + 2].to_i]
-        next if a == b || b == c || c == a
-        out << a.to_u32 << b.to_u32 << c.to_u32
-      end
-      out
     end
   end
 

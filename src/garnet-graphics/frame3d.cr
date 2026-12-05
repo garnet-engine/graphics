@@ -6,6 +6,8 @@ module Garnet::Graphics
     Color
     Depth
     Mask
+    Velocity
+    NormalRoughness
   end
 
   # What a color `Frame3D` shows: the lit image, or a debug view of the
@@ -129,13 +131,13 @@ module Garnet::Graphics
       (@more ||= Array(Garnet::Math::Mat4).new(4)) << transform
     end
 
-    alias Key = Tuple(Material3D, UInt64, UInt64, UInt64, UInt64, UInt64)
+    alias Key = Tuple(Material3D, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
 
     # Groups opaque draws that share a mesh and material into instanced
     # batches, wherever they appear among the other opaque draws: with depth
     # testing their order does not change the image. Blended draws keep their
-    # order and act as barriers, so nothing is batched across one. Skinned and
-    # surface draws are never batched.
+    # order and act as barriers, so nothing is batched across one. Skinned,
+    # morphed, velocity-tracked and surface draws are never batched.
     def self.collect(draws : Enumerable(Draw3D), pool : Pool? = nil, *,
                      max_instances : Int32 = MAX_INSTANCES) : Array(self)
       raise ArgumentError.new("max_instances must be positive") unless max_instances > 0
@@ -150,7 +152,7 @@ module Garnet::Graphics
         if draw.material.alpha.translucent?
           open.clear
           groups << (pool ? pool.take(draw) : new(draw))
-        elsif draw.skin || draw.surface
+        elsif draw.skin || draw.surface || draw.morph_weights || draw.previous_transform
           groups << (pool ? pool.take(draw) : new(draw))
         else
           key = key(draw)
@@ -177,7 +179,8 @@ module Garnet::Graphics
     private def self.key(draw : Draw3D) : Key
       mesh = draw.mesh
       {draw.material, mesh.positions.object_id, mesh.indices.object_id, mesh.normals.try(&.object_id) || 0_u64,
-       mesh.uvs.try(&.object_id) || 0_u64, mesh.colors.try(&.object_id) || 0_u64}
+       mesh.uvs.try(&.object_id) || 0_u64, mesh.colors.try(&.object_id) || 0_u64,
+       mesh.tangents.try(&.object_id) || 0_u64}
     end
   end
 
@@ -666,8 +669,8 @@ module Garnet::Graphics
         raise ArgumentError.new("3D camera and clear color must be finite")
       end
       raise ArgumentError.new("Depth and mask passes cannot contain auxiliary passes") if !output.color? && (shadow || outline)
-      if target.format.hdr? && (!output.color? || outline)
-        raise ArgumentError.new("HDR frames require color output without a silhouette pass")
+      if target.format.hdr? && (output.depth? || output.mask? || outline)
+        raise ArgumentError.new("HDR frames require color, velocity or normal-roughness output without a silhouette pass")
       end
       @shadows = shadows.same?(EMPTY_SHADOWS) ? EMPTY_SHADOWS : shadows.to_a.dup
       unless @shadows.empty?
@@ -795,7 +798,7 @@ module Garnet::Graphics
     # color encodes. Passes that read the frame's depth (`#ssao`, `#edges` and
     # materials that read scene depth) read a single-sampled resolve of it.
     def msaa : Int32
-      output.depth? ? 1 : target.msaa
+      output.depth? || output.velocity? || output.normal_roughness? ? 1 : target.msaa
     end
 
     # The inverse of `#view_projection`, from [0, 1]-depth NDC to world space,
@@ -875,6 +878,17 @@ module Garnet::Graphics
       self.class.new(mask, view_projection, target, output: Output3D::Mask, outline_scale: outline_scale)
     end
 
+    # Previous frame's view-projection matrix for per-pixel velocity/TAA/motion blur.
+    property previous_view_projection : Garnet::Math::Mat4? = nil
+    # Optional 3D SH9 irradiance probe volume for indirect lighting.
+    property probe_volume : ProbeVolume3D? = nil
+    # Optional local box-projected reflection probes.
+    property reflection_probes : ReflectionProbeSet3D? = nil
+    # Optional subdivided local shadow atlas for point/spot shadow casters.
+    property local_shadow_atlas : LocalShadowAtlas? = nil
+    # Optional per-pixel camera/object motion blur post pass.
+    property motion_blur : MotionBlur3D? = nil
+
     # Builds a depth-only frame (`Output3D::Depth`) for the opaque and cutout
     # draws in this frame, encoded into 24-bit RGB cleared to far depth (1.0).
     # Suitable as the depth input to `DepthOfField` and custom depth shaders.
@@ -886,6 +900,33 @@ module Garnet::Graphics
                end
       self.class.adopt(opaque, view_projection, target, Garnet::Color::WHITE, output: Output3D::Depth,
         outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+    end
+
+    # Builds a screen-space velocity pass (`Output3D::Velocity`) encoding per-pixel
+    # UV motion `(du, dv)` from `#previous_view_projection` and each draw's
+    # `Draw3D#previous_transform` into a linear `RG16F` or `RGBA16F` target.
+    def velocity_frame(target : RenderTarget = RenderTarget.new(@target.width, @target.height, format: ColorFormat::RG16F)) : self
+      opaque = if @draws.none?(&.material.alpha.translucent?)
+                 @draws
+               else
+                 @draws.reject(&.material.alpha.translucent?)
+               end
+      frame = self.class.adopt(opaque, view_projection, target, Garnet::Color.new(0_f32, 0_f32, 0_f32, 0_f32),
+        output: Output3D::Velocity, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+      frame.previous_view_projection = @previous_view_projection || view_projection
+      frame
+    end
+
+    # Builds a normal + roughness prepass (`Output3D::NormalRoughness`) encoding
+    # smooth world normals in `.rgb` (`n * 0.5 + 0.5`) and surface roughness in `.a`.
+    def normal_roughness_frame(target : RenderTarget = RenderTarget.new(@target.width, @target.height, format: ColorFormat::RGBA16F)) : self
+      opaque = if @draws.none?(&.material.alpha.translucent?)
+                 @draws
+               else
+                 @draws.reject(&.material.alpha.translucent?)
+               end
+      self.class.adopt(opaque, view_projection, target, Garnet::Color.new(0.5_f32, 0.5_f32, 1_f32, 1_f32),
+        output: Output3D::NormalRoughness, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
     end
   end
 end

@@ -425,36 +425,70 @@ module Garnet::Graphics
     end
   end
 
+  # Per-pixel camera & object motion blur settings driven by `Output3D::Velocity`.
+  struct MotionBlur3D
+    getter intensity : Float32
+    getter max_radius_px : Float32
+    getter samples : Int32
+
+    def initialize(intensity : Number = 0.5_f32, max_radius_px : Number = 24_f32, @samples : Int32 = 8)
+      @intensity = intensity.to_f32
+      @max_radius_px = max_radius_px.to_f32
+      unless @intensity.finite? && @intensity >= 0_f32
+        raise ArgumentError.new("MotionBlur3D intensity must be finite and nonnegative")
+      end
+      unless @max_radius_px.finite? && @max_radius_px > 0_f32
+        raise ArgumentError.new("MotionBlur3D max_radius_px must be positive")
+      end
+      raise ArgumentError.new("MotionBlur3D samples must be in 2..32") unless (2..32).includes?(@samples)
+    end
+  end
+
   # GPU Screen-Space Reflections post-process pass (`ssrFragment` in
   # `shaders/draw2d_post.slang`).
-  # Reads the rendered 3D color texture as primary image and a 24-bit RGB depth
-  # texture (from `Frame3D#depth_frame`) as secondary texture.
+  # Reads the rendered 3D color texture as primary image, a 24-bit RGB depth
+  # texture (from `Frame3D#depth_frame`), and an optional smooth normal+roughness
+  # texture (from `Frame3D#normal_roughness_frame`).
   class SSRPass < ImageEffect
     getter depth : Texture
     getter settings : SSR3D
     getter view_projection : Garnet::Math::Mat4
     getter inverse_view_projection : Garnet::Math::Mat4
     getter eye : Garnet::Math::Vec3
+    getter normal_roughness : Texture?
 
     def initialize(@depth : Texture, @settings : SSR3D,
                    @view_projection : Garnet::Math::Mat4,
                    @inverse_view_projection : Garnet::Math::Mat4,
-                   @eye : Garnet::Math::Vec3)
+                   @eye : Garnet::Math::Vec3,
+                   @normal_roughness : Texture? = nil)
     end
   end
 
   # GPU Temporal Anti-Aliasing resolve pass (`taaFragment` in
   # `shaders/draw2d_post.slang`).
   # Blends current frame (`image`) with *history* (`maskImage`) using 3x3 YCoCg
-  # variance neighborhood clamping and optional Contrast Adaptive Sharpening.
+  # variance neighborhood clamping, optional per-pixel *velocity* reprojection,
+  # and optional Contrast Adaptive Sharpening.
   class TAAPass < ImageEffect
     getter history : Texture
     getter settings : TAA3D
     getter motion_u : Float32
     getter motion_v : Float32
+    getter velocity : Texture?
 
     def initialize(@history : Texture, @settings : TAA3D,
-                   @motion_u : Float32 = 0_f32, @motion_v : Float32 = 0_f32)
+                   @motion_u : Float32 = 0_f32, @motion_v : Float32 = 0_f32,
+                   @velocity : Texture? = nil)
+    end
+  end
+
+  # GPU per-pixel motion blur pass sampling along `Output3D::Velocity`.
+  class MotionBlurPass < ImageEffect
+    getter velocity : Texture
+    getter settings : MotionBlur3D
+
+    def initialize(@velocity : Texture, @settings : MotionBlur3D = MotionBlur3D.new)
     end
   end
 
