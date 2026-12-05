@@ -72,7 +72,15 @@ module Garnet::Graphics
       when ColorGrade                  then pass.lut.try(&.lut) || pass.bloom
       when SSRPass                     then pass.depth
       when TAAPass                     then pass.history
+      when MotionBlurPass              then pass.velocity
       when Lighting2DPass              then pass.normal_map
+      end
+    end
+
+    def aux_texture : Texture?
+      case pass = effect
+      when SSRPass then pass.normal_roughness
+      when TAAPass then pass.velocity
       end
     end
 

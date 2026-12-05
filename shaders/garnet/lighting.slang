@@ -58,7 +58,14 @@ public int garnetLightCount() { return int(draw.environment[0].w); }
 // or the ambient light when it has none. Lit materials use it in place of
 // `garnetAmbient()` so they pick up baked lighting.
 public float3 garnetIndirect(Varyings input) {
-    return hasLightmap() ? lightmapIrradiance(input) : draw.environment[0].rgb;
+    if (hasLightmap()) return lightmapIrradiance(input);
+    if (hasProbeVolume()) {
+        float3 n = dot(input.worldNormal, input.worldNormal) > 0.0
+            ? normalize(input.worldNormal)
+            : float3(0.0, 1.0, 0.0);
+        return probeVolumeIrradiance(input.worldPosition, n);
+    }
+    return draw.environment[0].rgb;
 }
 // Ambient light color, already scaled.
 public float3 garnetAmbient() { return draw.environment[0].rgb; }

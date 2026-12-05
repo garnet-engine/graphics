@@ -151,13 +151,15 @@ public struct SSRParams {
     public float roughnessCutoff;
     public float intensity;
     public float edgeFade;
+    public float useAux;
 };
 
 [[vk::binding(4, 0)]] ConstantBuffer<SSRParams> ssr;
 
 // Screen-space reflections: marches reflected rays against the 24-bit
 // encoded depth buffer bound as `maskImage` and blends hit radiance from
-// `image` with Schlick Fresnel, distance fade, and screen-edge fade.
+// `image` with Schlick Fresnel, optional smooth normal/roughness from `auxImage`,
+// roughness attenuation, distance fade, and screen-edge fade.
 float4 ssrResolve(float4 c, float2 uv) {
     float intensity = ssr.intensity;
     if (intensity <= 0.0 || c.a <= 0.0) return c;
@@ -170,6 +172,16 @@ float4 ssrResolve(float4 c, float2 uv) {
     float3 eye = ssr.eye;
     float3 worldPos = ssrWorld(dC, uv, invVP);
     float3 normal = ssrNormal(uv, dC, worldPos, eye, dSize, invVP);
+    float roughW = 1.0;
+    if (ssr.useAux > 0.5) {
+        float4 aux = sampleAux(uv);
+        float roughness = clamp(aux.a, 0.0, 1.0);
+        float cutoff = max(ssr.roughnessCutoff, 1e-4);
+        if (roughness >= cutoff) return c;
+        roughW = clamp(1.0 - roughness / cutoff, 0.0, 1.0);
+        float3 auxN = aux.rgb * 2.0 - 1.0;
+        if (dot(auxN, auxN) > 1e-6) normal = normalize(auxN);
+    }
     float3 viewDir = normalize(worldPos - eye);
     float3 reflDir = reflect(viewDir, normal);
 
@@ -211,7 +223,7 @@ float4 ssrResolve(float4 c, float2 uv) {
     float distW = clamp(1.0 - hitDist / maxDist, 0.0, 1.0);
     float ndv = clamp(dot(normal, -viewDir), 0.0, 1.0);
     float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
-    float weight = clamp(edgeW * distW * fresnel * intensity, 0.0, 1.0);
+    float weight = clamp(edgeW * distW * fresnel * roughW * intensity, 0.0, 1.0);
     float4 reflSample = premultiply(sampleImage(hitUV), premultiplied());
     float3 reflRGB = reflSample.a > 0.0 ? reflSample.rgb / reflSample.a : float3(0.0);
     float3 baseRGB = c.rgb / c.a;
@@ -241,6 +253,7 @@ public struct TAAParams {
     public float blendFactor;
     public float varianceGamma;
     public float sharpening;
+    public float useVelocity;
     public float2 motion;
 };
 
@@ -282,7 +295,8 @@ float4 taaResolve(float4 c, float2 uv) {
     float3 boxMin = m1 - gamma * sigma;
     float3 boxMax = m1 + gamma * sigma;
 
-    float2 prevUV = uv - taa.motion;
+    float2 vel = taa.useVelocity > 0.5 ? sampleAux(uv).rg : taa.motion;
+    float2 prevUV = uv - vel;
     float3 resolved = cC;
     if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) {
         float4 hist = premultiply(sampleMask(prevUV), maskPremultiplied());
@@ -436,4 +450,41 @@ float4 lighting2dResolve(float4 c, float2 uv) {
 [shader("fragment")]
 float4 lighting2dFragment(Varyings input) : SV_Target {
     return finishDraw(lighting2dResolve(effectInput(input), input.texcoord), input);
+}
+
+public struct MotionBlurParams {
+    public float intensity;
+    public float maxRadiusPx;
+    public float samples;
+    public float reserved;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<MotionBlurParams> motionBlur;
+
+// Per-pixel directional motion blur reading UV velocity from `maskImage`
+// (`Output3D::Velocity`).
+float4 motionBlurResolve(float4 c, float2 uv) {
+    float intensity = motionBlur.intensity;
+    if (intensity <= 0.0 || c.a <= 0.0) return c;
+    float2 vel = sampleMask(uv).rg * intensity;
+    float2 size = float2(imageSize(image));
+    float2 pxVel = vel * size;
+    float lenPx = length(pxVel);
+    if (lenPx <= 0.25) return c;
+    float clampedPx = min(lenPx, motionBlur.maxRadiusPx);
+    float2 clampedVel = vel * (clampedPx / lenPx);
+    int taps = clamp(int(motionBlur.samples + 0.5), 2, 32);
+    float4 accum = float4(0.0);
+    for (int i = 0; i < 32; i++) {
+        if (i >= taps) break;
+        float t = (float(i) / float(taps - 1)) - 0.5;
+        float2 suv = clamp(uv + clampedVel * t, float2(0.0), float2(1.0));
+        accum += premultiply(sampleImageTop(suv), premultiplied());
+    }
+    return accum / float(taps);
+}
+
+[shader("fragment")]
+float4 motionBlurFragment(Varyings input) : SV_Target {
+    return finishDraw(motionBlurResolve(effectInput(input), input.texcoord), input);
 }

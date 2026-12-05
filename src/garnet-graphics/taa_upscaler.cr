@@ -298,7 +298,6 @@ module Garnet::Graphics
   class Frame3D
     @taa : TAA3D? = nil
     @upscaler : Upscaler3D? = nil
-    property previous_view_projection : Garnet::Math::Mat4? = nil
 
     def taa : TAA3D?
       @taa if debug_view.lit?

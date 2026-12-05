@@ -649,7 +649,7 @@ module Garnet::Graphics
     getter clip_plane : ClipPlane3D?
     # Flips front-face winding for mirrored cameras (such as planar reflections).
     getter? flip_cull : Bool
-    MAX_BOUND_SHADOWS = 4
+    MAX_BOUND_SHADOWS = 8
     @shadows : Array(BoundShadow3D)
 
     def initialize(draws : Enumerable(Draw3D), @view_projection, @target,
@@ -786,10 +786,35 @@ module Garnet::Graphics
     # Returns a shallow copy of this frame targeting *new_target* (reusing
     # `@draws` without copying), used for scaled internal upscaler rendering.
     def with_target(new_target : RenderTarget) : self
-      self.class.adopt(@draws, view_projection, new_target, clear,
+      copy = self.class.adopt(@draws, view_projection, new_target, clear,
         environment: environment, eye: eye, shadow: shadow, shadows: @shadows,
         outline: @outline, outline_scale: outline_scale, edges: @edges, ssao: @ssao,
         clip_plane: @clip_plane, flip_cull: flip_cull?, debug_view: @debug_view)
+      copy_post_state_to(copy)
+      copy
+    end
+
+    # Returns a shallow copy of this frame with *new_view_projection* (reusing
+    # `@draws` without copying), used for sub-pixel TAA jitter.
+    def with_view_projection(new_view_projection : Garnet::Math::Mat4) : self
+      copy = self.class.adopt(@draws, new_view_projection, @target, clear,
+        environment: environment, eye: eye, shadow: shadow, shadows: @shadows,
+        outline: @outline, outline_scale: outline_scale, edges: @edges, ssao: @ssao,
+        clip_plane: @clip_plane, flip_cull: flip_cull?, debug_view: @debug_view)
+      copy_post_state_to(copy)
+      copy
+    end
+
+    private def copy_post_state_to(other : Frame3D) : Nil
+      other.previous_view_projection = @previous_view_projection
+      other.probe_volume = @probe_volume
+      other.reflection_probes = @reflection_probes
+      other.local_shadow_atlas = @local_shadow_atlas
+      other.motion_blur = @motion_blur
+      other.planar_reflection = @planar_reflection
+      other.ssr = @ssr if output.color?
+      other.taa = @taa if output.color?
+      other.upscaler = @upscaler if output.color?
     end
 
     # The multisample count this frame rasterizes with: its target's
@@ -859,9 +884,11 @@ module Garnet::Graphics
           draw
         end
       end
-      self.class.adopt(replaced, view_projection, target, clear, environment: environment, eye: eye,
+      copy = self.class.adopt(replaced, view_projection, target, clear, environment: environment, eye: eye,
         shadow: shadow, shadows: @shadows, output: output, outline: outline, outline_scale: outline_scale,
         edges: edges, ssao: ssao, clip_plane: clip_plane, flip_cull: flip_cull?, debug_view: debug_view)
+      copy_post_state_to(copy)
+      copy
     end
 
     def outline_mask : self?

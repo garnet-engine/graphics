@@ -40,7 +40,7 @@ struct _Array_std140_vector_float_4_2
     vec4 data[2];
 };
 
-float _1004;
+float _1163;
 
 layout(std140) uniform garnet_block2
 {
@@ -70,6 +70,12 @@ layout(std140) uniform garnet_block2
     _Array_std140_vector_float_4_2 sceneEnv;
     vec4 lightmap;
     vec4 lightmapRect;
+    layout(row_major) mat4 previousViewProjection;
+    layout(row_major) mat4 previousModel;
+    vec4 probeBoundsMin;
+    vec4 probeBoundsMax;
+    vec4 probeGrid;
+    vec4 clusterParams;
 } draw;
 
 layout(location = 0) in vec3 input_position;
@@ -81,6 +87,7 @@ layout(location = 5) in vec4 input_color;
 layout(location = 6) in vec2 input_uv1;
 layout(location = 7) in vec2 input_uv2;
 layout(location = 8) in vec2 input_uv3;
+layout(location = 9) in vec4 input_tangent;
 out vec3 garnet_varying0;
 out vec3 garnet_varying1;
 out vec2 garnet_varying2;
@@ -89,165 +96,206 @@ out vec3 garnet_varying4;
 out vec2 garnet_varying5;
 out vec2 garnet_varying6;
 out vec2 garnet_varying7;
+out vec4 garnet_varying8;
+out vec4 garnet_varying9;
+out vec4 garnet_varying10;
 
 highp mat4 spvWorkaroundRowMajor(highp mat4 wrap) { return wrap; }
 mediump mat4 spvWorkaroundRowMajorMP(mediump mat4 wrap) { return wrap; }
 
 void main()
 {
-    uint _39 = uint(gl_InstanceID);
-    vec2 _971 = input_uv;
-    vec3 _972 = input_normal;
-    vec4 _973 = input_jointIndices;
-    vec4 _974 = input_jointWeights;
-    vec4 _975 = input_color;
-    vec2 _976 = input_uv1;
-    vec2 _977 = input_uv2;
-    vec2 _978 = input_uv3;
-    mat4 _559;
+    uint _41 = uint(gl_InstanceID);
+    vec2 _1128 = input_uv;
+    vec3 _1129 = input_normal;
+    vec4 _1130 = input_jointIndices;
+    vec4 _1131 = input_jointWeights;
+    vec4 _1132 = input_color;
+    vec2 _1133 = input_uv1;
+    vec2 _1134 = input_uv2;
+    vec2 _1135 = input_uv3;
+    vec4 _1136 = input_tangent;
+    vec4 _664 = vec4(input_position, 1.0);
+    mat4 _651;
+    mat4 _652;
     if (draw.attributes.w > 0.0)
     {
-        ivec4 _582 = ivec4(_973);
-        int _586 = _582.x;
-        int _600 = _582.y;
-        int _626 = _582.z;
-        int _652 = _582.w;
-        _559 = mat4((((spvWorkaroundRowMajor(draw.joints.data[_586])[0] * _974.x) + (spvWorkaroundRowMajor(draw.joints.data[_600])[0] * _974.y)) + (spvWorkaroundRowMajor(draw.joints.data[_626])[0] * _974.z)) + (spvWorkaroundRowMajor(draw.joints.data[_652])[0] * _974.w), (((spvWorkaroundRowMajor(draw.joints.data[_586])[1] * _974.x) + (spvWorkaroundRowMajor(draw.joints.data[_600])[1] * _974.y)) + (spvWorkaroundRowMajor(draw.joints.data[_626])[1] * _974.z)) + (spvWorkaroundRowMajor(draw.joints.data[_652])[1] * _974.w), (((spvWorkaroundRowMajor(draw.joints.data[_586])[2] * _974.x) + (spvWorkaroundRowMajor(draw.joints.data[_600])[2] * _974.y)) + (spvWorkaroundRowMajor(draw.joints.data[_626])[2] * _974.z)) + (spvWorkaroundRowMajor(draw.joints.data[_652])[2] * _974.w), (((spvWorkaroundRowMajor(draw.joints.data[_586])[3] * _974.x) + (spvWorkaroundRowMajor(draw.joints.data[_600])[3] * _974.y)) + (spvWorkaroundRowMajor(draw.joints.data[_626])[3] * _974.z)) + (spvWorkaroundRowMajor(draw.joints.data[_652])[3] * _974.w)) * spvWorkaroundRowMajor(draw.models.data[_39]);
+        ivec4 _676 = ivec4(_1130);
+        int _680 = _676.x;
+        int _694 = _676.y;
+        int _720 = _676.z;
+        int _746 = _676.w;
+        mat4 _771 = mat4((((spvWorkaroundRowMajor(draw.joints.data[_680])[0] * _1131.x) + (spvWorkaroundRowMajor(draw.joints.data[_694])[0] * _1131.y)) + (spvWorkaroundRowMajor(draw.joints.data[_720])[0] * _1131.z)) + (spvWorkaroundRowMajor(draw.joints.data[_746])[0] * _1131.w), (((spvWorkaroundRowMajor(draw.joints.data[_680])[1] * _1131.x) + (spvWorkaroundRowMajor(draw.joints.data[_694])[1] * _1131.y)) + (spvWorkaroundRowMajor(draw.joints.data[_720])[1] * _1131.z)) + (spvWorkaroundRowMajor(draw.joints.data[_746])[1] * _1131.w), (((spvWorkaroundRowMajor(draw.joints.data[_680])[2] * _1131.x) + (spvWorkaroundRowMajor(draw.joints.data[_694])[2] * _1131.y)) + (spvWorkaroundRowMajor(draw.joints.data[_720])[2] * _1131.z)) + (spvWorkaroundRowMajor(draw.joints.data[_746])[2] * _1131.w), (((spvWorkaroundRowMajor(draw.joints.data[_680])[3] * _1131.x) + (spvWorkaroundRowMajor(draw.joints.data[_694])[3] * _1131.y)) + (spvWorkaroundRowMajor(draw.joints.data[_720])[3] * _1131.z)) + (spvWorkaroundRowMajor(draw.joints.data[_746])[3] * _1131.w));
+        _651 = _771 * spvWorkaroundRowMajor(draw.models.data[_41]);
+        _652 = _771;
     }
     else
     {
-        _559 = spvWorkaroundRowMajor(draw.models.data[_39]);
+        _651 = spvWorkaroundRowMajor(draw.models.data[_41]);
+        _652 = mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
     }
-    vec3 _924 = (vec4(input_position, 1.0) * _559).xyz;
-    vec3 _687 = vec4(_559[0].x, _559[1].x, _559[2].x, _1004).xyz;
-    vec3 _690 = vec4(_559[0].y, _559[1].y, _559[2].y, _1004).xyz;
-    vec3 _693 = vec4(_559[0].z, _559[1].z, _559[2].z, _1004).xyz;
-    vec3 _694 = cross(_690, _693);
-    vec3 _560;
+    vec3 _1066 = (_664 * _651).xyz;
+    vec3 _781 = vec4(_651[0].x, _651[1].x, _651[2].x, _1163).xyz;
+    vec3 _784 = vec4(_651[0].y, _651[1].y, _651[2].y, _1163).xyz;
+    vec3 _787 = vec4(_651[0].z, _651[1].z, _651[2].z, _1163).xyz;
+    vec3 _788 = cross(_784, _787);
+    vec3 _653;
     if (draw.attributes.y > 0.0)
     {
-        float _703 = dot(_687, _694);
-        float _911;
-        if (_703 > 0.0)
+        float _797 = dot(_781, _788);
+        float _1053;
+        if (_797 > 0.0)
         {
-            _911 = 1.0;
+            _1053 = 1.0;
         }
         else
         {
-            if (_703 < 0.0)
+            if (_797 < 0.0)
             {
-                _911 = -1.0;
+                _1053 = -1.0;
             }
             else
             {
-                _911 = 0.0;
+                _1053 = 0.0;
             }
         }
-        _560 = (_972 * transpose(mat3(_694, cross(_693, _687), cross(_687, _690)))) * _911;
+        _653 = (_1129 * transpose(mat3(_788, cross(_787, _781), cross(_781, _784)))) * _1053;
     }
     else
     {
-        _560 = vec3(0.0);
+        _653 = vec3(0.0);
     }
-    vec3 _925 = _560;
-    vec2 _561;
+    vec3 _1067 = _653;
+    vec4 _1074;
+    if (draw.probeGrid.w > 0.5)
+    {
+        _1074 = vec4((vec4(_1136.xyz, 0.0) * _651).xyz, _1136.w);
+    }
+    else
+    {
+        _1074 = vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec2 _654;
     if (draw.attributes.x > 0.0)
     {
-        _561 = _971;
+        _654 = _1128;
     }
     else
     {
-        _561 = vec2(0.0);
+        _654 = vec2(0.0);
     }
-    vec2 _926 = _561;
+    vec2 _1068 = _654;
     if (draw.attributes.x > 1.5)
     {
-        _561 = _976;
+        _654 = _1133;
     }
     else
     {
-        _561 = _926;
+        _654 = _1068;
     }
-    vec2 _929 = _561;
+    vec2 _1071 = _654;
     if (draw.attributes.x > 2.5)
     {
-        _561 = _977;
+        _654 = _1134;
     }
     else
     {
-        _561 = _926;
+        _654 = _1068;
     }
-    vec2 _930 = _561;
+    vec2 _1072 = _654;
     if (draw.attributes.x > 3.5)
     {
-        _561 = _978;
+        _654 = _1135;
     }
     else
     {
-        _561 = _926;
+        _654 = _1068;
     }
-    vec2 _931 = _561;
-    vec4 _562;
+    vec2 _1073 = _654;
+    vec4 _655;
     if (draw.options.x > 0.0)
     {
-        _562 = _975;
+        _655 = _1132;
     }
     else
     {
-        _562 = vec4(1.0);
+        _655 = vec4(1.0);
     }
-    vec4 _927 = _562;
-    vec3 _928 = input_position;
-    vec4 _563 = vec4(_924, 1.0) * spvWorkaroundRowMajor(draw.viewProjection);
-    bool _564;
+    vec4 _1069 = _655;
+    vec3 _1070 = input_position;
+    vec4 _883 = vec4(_1066, 1.0) * spvWorkaroundRowMajor(draw.viewProjection);
+    vec4 _656 = _883;
+    vec4 _1075 = _883;
+    vec4 _1076;
+    if (draw.shadow.z == 3.0)
+    {
+        mat4 _657;
+        if (draw.attributes.w > 0.0)
+        {
+            _657 = _652 * spvWorkaroundRowMajor(draw.previousModel);
+        }
+        else
+        {
+            _657 = spvWorkaroundRowMajor(draw.previousModel);
+        }
+        _1076 = vec4((_664 * _657).xyz, 1.0) * spvWorkaroundRowMajor(draw.previousViewProjection);
+    }
+    else
+    {
+        _1076 = _656;
+    }
+    bool _658;
     if (draw.outline.x > 0.0)
     {
-        _564 = draw.attributes.y > 0.0;
+        _658 = draw.attributes.y > 0.0;
     }
     else
     {
-        _564 = false;
+        _658 = false;
     }
-    if (_564)
+    if (_658)
     {
-        _564 = _563.w > 0.0;
+        _658 = _656.w > 0.0;
     }
     else
     {
-        _564 = false;
+        _658 = false;
     }
-    if (_564)
+    if (_658)
     {
-        vec4 _794 = vec4(_925, 0.0) * spvWorkaroundRowMajor(draw.viewProjection);
-        vec2 _806 = ((_794.xy * _563.w) - (_563.xy * _794.w)) / draw.outline.yz;
-        float _807 = length(_806);
-        if (_807 > 9.9999999600419720025001879548654e-13)
+        vec4 _936 = vec4(_1067, 0.0) * spvWorkaroundRowMajor(draw.viewProjection);
+        vec2 _948 = ((_936.xy * _656.w) - (_656.xy * _936.w)) / draw.outline.yz;
+        float _949 = length(_948);
+        if (_949 > 9.9999999600419720025001879548654e-13)
         {
-            float _565;
+            float _659;
             if (draw.outline.w > 0.0)
             {
-                _565 = min(_563.w, draw.outline.w);
+                _659 = min(_656.w, draw.outline.w);
             }
             else
             {
-                _565 = _563.w;
+                _659 = _656.w;
             }
-            vec2 _839 = _563.xy + (((((_806 / vec2(_807)) * draw.outline.x) * length(_972)) * draw.outline.yz) * _565);
-            vec4 _1000 = _563;
-            _1000.x = _839.x;
-            _1000.y = _839.y;
-            _563 = _1000;
+            vec2 _981 = _656.xy + (((((_948 / vec2(_949)) * draw.outline.x) * length(_1129)) * draw.outline.yz) * _659);
+            vec4 _1159 = _656;
+            _1159.x = _981.x;
+            _1159.y = _981.y;
+            _656 = _1159;
         }
     }
-    gl_Position = _563;
-    garnet_varying0 = _924;
-    garnet_varying1 = _925;
-    garnet_varying2 = _926;
-    garnet_varying3 = _927;
-    garnet_varying4 = _928;
-    garnet_varying5 = _929;
-    garnet_varying6 = _930;
-    garnet_varying7 = _931;
+    gl_Position = _656;
+    garnet_varying0 = _1066;
+    garnet_varying1 = _1067;
+    garnet_varying2 = _1068;
+    garnet_varying3 = _1069;
+    garnet_varying4 = _1070;
+    garnet_varying5 = _1071;
+    garnet_varying6 = _1072;
+    garnet_varying7 = _1073;
+    garnet_varying8 = _1074;
+    garnet_varying9 = _1075;
+    garnet_varying10 = _1076;
     gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
 }
 

@@ -31,7 +31,8 @@ public struct Draw2D {
     // GL_FRAMEBUFFER_SRGB).
     public float4 sources;
     // x: multiplies clip-space y (-1 when framebuffer rows run downwards
-    // in NDC, as on Vulkan), y: 1 maps clip depth from [-w, w] to [0, w].
+    // in NDC, as on Vulkan), y: 1 maps clip depth from [-w, w] to [0, w],
+    // z: aux image rows run bottom-up.
     public float4 target;
 };
 
@@ -39,6 +40,7 @@ public struct Draw2D {
 [[vk::binding(1, 0)]] public Sampler2D maskImage;
 [[vk::binding(2, 0)]] public ConstantBuffer<Draw2D> draw;
 [[vk::binding(3, 0)]] public Sampler2D vertexTint;
+[[vk::binding(5, 0)]] public Sampler2D auxImage;
 
 public struct VertexInput {
     [[vk::location(0)]] public float2 position : POSITION;
@@ -85,6 +87,10 @@ public float2 maskUV(float2 uv) {
 
 public float4 sampleMask(float2 uv) {
     return maskImage.Sample(maskUV(uv));
+}
+
+public float4 sampleAux(float2 uv) {
+    return auxImage.Sample(draw.target.z != 0.0 ? float2(uv.x, 1.0 - uv.y) : uv);
 }
 
 public float4 premultiply(float4 c, bool already) {

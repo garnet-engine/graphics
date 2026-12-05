@@ -167,6 +167,12 @@
       "kind": "sampler2d",
       "set": 0,
       "binding": 3
+    },
+    {
+      "name": "auxImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 5
     }
   ],
   "gl_blocks": {
@@ -311,6 +317,20 @@
         "kind": "sampler",
         "register": "s3",
         "index": 3,
+        "space": 0
+      },
+      {
+        "name": "auxImage",
+        "kind": "srv",
+        "register": "t5",
+        "index": 5,
+        "space": 0
+      },
+      {
+        "name": "auxImage",
+        "kind": "sampler",
+        "register": "s5",
+        "index": 5,
         "space": 0
       }
     ]

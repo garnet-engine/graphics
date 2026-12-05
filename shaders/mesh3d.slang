@@ -59,8 +59,16 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
         encoded.xy -= encoded.yz / 255.0;
         return float4(encoded, 1.0);
     }
-    if (draw.material.x != 2.0) alpha = 1.0;
-    if (draw.material.x == 2.0 && draw.sceneDepthParams.z > 0.0) {
+    if (draw.shadow.z == 3.0) {
+        float2 currNdc = input.currClip.xy / max(abs(input.currClip.w), 1e-6);
+        float2 prevNdc = input.prevClip.xy / max(abs(input.prevClip.w), 1e-6);
+        float2 currUV = float2(currNdc.x * 0.5 + 0.5, 0.5 - currNdc.y * 0.5);
+        float2 prevUV = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+        float2 vel = currUV - prevUV;
+        return float4(vel.x, vel.y, 0.0, 1.0);
+    }
+    if (draw.material.x != 2.0 && draw.material.x != 4.0) alpha = 1.0;
+    if ((draw.material.x == 2.0 || draw.material.x == 4.0) && draw.sceneDepthParams.z > 0.0) {
         int2 limit = int2(textureExtent(sceneDepthImage)) - 1;
         float sceneD = sceneDepthImage.Load(int3(clamp(int2(floor(fragCoord.xy)), int2(0), limit), 0)).r;
         if (sceneD < 1.0) {
@@ -87,8 +95,15 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     if (draw.mapFlags.y != 0.0) {
         float2 normalUV = uvSet(input, mapUVSet(draw.mapFlags.y));
         float3 encoded = normalMap.Sample(orientedUV(normalUV, draw.mapFlags.y)).rgb;
-        normal = mappedNormal(normal, ddx(worldPosition), ddyUp(worldPosition),
-                              ddx(normalUV), ddyUp(normalUV), encoded, draw.physical.w);
+        if (draw.probeGrid.w > 0.5) {
+            normal = mappedNormalTangent(normal, input.worldTangent, encoded, draw.physical.w);
+        } else {
+            normal = mappedNormal(normal, ddx(worldPosition), ddyUp(worldPosition),
+                                  ddx(normalUV), ddyUp(normalUV), encoded, draw.physical.w);
+        }
+    }
+    if (draw.shadow.z == 4.0) {
+        return float4(normal * 0.5 + 0.5, roughness);
     }
     if (draw.mapFlags.z != 0.0)
         ambientOcclusion = lerp(1.0, occlusionMap.Sample(orientedUV(uvSet(input, mapUVSet(draw.mapFlags.z)), draw.mapFlags.z)).r, draw.emission.w);
@@ -102,10 +117,13 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float3 light = draw.environment[0].rgb;
     float3 probe = diffuseProbe(normal, draw.diffuseProbe[0].rgb, draw.diffuseProbe[1].rgb,
         draw.diffuseProbe[2].rgb, draw.diffuseProbe[3].rgb, draw.diffuseProbe[4].rgb, draw.diffuseProbe[5].rgb);
-    // A baked lightmap replaces the ambient light and the diffuse probe.
+    // A baked lightmap replaces ambient + probe; otherwise an SH9 probe volume
+    // replaces the 6-axis diffuse probe.
     if (hasLightmap()) {
         light = lightmapIrradiance(input);
         probe = float3(0.0);
+    } else if (hasProbeVolume()) {
+        probe = probeVolumeIrradiance(worldPosition, normal);
     }
     float3 reflected = (light + probe) * albedo * (1.0 - metallic) * ambientOcclusion;
     if (draw.physical.x > 0.0 && draw.environment[21].z > 0.0)
@@ -165,6 +183,28 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
         else
             light += radiance * max(dot(normal, direction), 0.0);
     }
+    int extraCount = min(int(draw.clusterParams.x + 0.5), 248);
+    if (extraCount > 0) {
+        int extraRows = max(int(textureExtent(clusterDataImage).y + 0.5), 1);
+        for (int e = 0; e < 248; e++) {
+            if (e >= extraCount) break;
+            int row = draw.clusterParams.y > 0.5 ? (extraRows - 1 - e) : e;
+            float4 source = clusterDataImage.Load(int3(0, row, 0));
+            float4 colorData = clusterDataImage.Load(int3(1, row, 0));
+            float4 spotData = clusterDataImage.Load(int3(2, row, 0));
+            float3 toLight = source.w > 0.0 ? source.xyz - worldPosition : source.xyz;
+            float distance = max(length(toLight), 1e-6);
+            if (source.w > 0.0 && distance >= source.w) continue;
+            float gain = source.w > 0.0 ? max(1.0 - distance / source.w, 0.0) : 1.0;
+            float3 direction = toLight / distance;
+            gain *= spotGain(spotData.xyz, colorData.w, spotData.w, direction);
+            float3 radiance = colorData.rgb * gain * gain;
+            if (draw.physical.x > 0.0)
+                reflected += radiance * physicalLight(albedo, normal, eye, direction, metallic, roughness);
+            else
+                light += radiance * max(dot(normal, direction), 0.0);
+        }
+    }
     float3 rgb = draw.material.z > 0.0 ? albedo : (draw.physical.x > 0.0 ? reflected + mappedEmission : albedo * light);
     float height = worldPosition.y - draw.environment[3].x;
     float fog = draw.environment[1].w * length(worldPosition - draw.environment[2].xyz) *
@@ -189,5 +229,8 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     float localFog = draw.environment[20].w * length(worldPosition - draw.environment[2].xyz) *
         exp(clamp(-(worldPosition.y - draw.environment[21].x) * draw.environment[21].y, -20.0, 20.0));
     rgb = lerp(rgb, draw.environment[20].rgb, 1.0 - exp(-localFog * localFog));
+    if (draw.material.x == 4.0) {
+        return float4(lerp(float3(1.0), rgb, alpha), alpha);
+    }
     return float4(rgb * alpha, alpha);
 }

@@ -72,6 +72,95 @@ public float3 mappedNormal(float3 normal, float3 positionX, float3 positionY,
     return dot(result, result) > 1e-12 ? normalize(result) : normal;
 }
 
+// Applies a tangent-space normal map using an explicit MikkTSpace vertex tangent
+// (xyz = tangent direction, w = bitangent handedness +-1).
+public float3 mappedNormalTangent(float3 normal, float4 worldTangent, float3 sampleValue, float scale) {
+    float3 t = worldTangent.xyz - normal * dot(normal, worldTangent.xyz);
+    float lenSq = dot(t, t);
+    if (lenSq < 1e-12) return normal;
+    t *= rsqrt(lenSq);
+    float signW = worldTangent.w < 0.0 ? -1.0 : 1.0;
+    float3 b = cross(normal, t) * signW;
+    float3 value = sampleValue * 2.0 - 1.0;
+    float3 result = t * (value.x * scale) + b * (value.y * scale) + normal * value.z;
+    return dot(result, result) > 1e-12 ? normalize(result) : normal;
+}
+
+// Evaluates L2 Spherical Harmonics (9 RGB bands) packed into 7 RGBA16F texels at
+// (ix * 7 + 0..6, iz * ny + iy) in a 2D probe atlas.
+float3 evalProbeSH9At(Sampler2D probeAtlas, int ix, int iy, int iz, int ny, int nz, float flipY, float3 n) {
+    int row = iz * ny + iy;
+    int totalRows = ny * nz;
+    int y = flipY > 0.5 ? (totalRows - 1 - row) : row;
+    int baseX = ix * 7;
+    float4 t0 = probeAtlas.Load(int3(baseX + 0, y, 0));
+    float4 t1 = probeAtlas.Load(int3(baseX + 1, y, 0));
+    float4 t2 = probeAtlas.Load(int3(baseX + 2, y, 0));
+    float4 t3 = probeAtlas.Load(int3(baseX + 3, y, 0));
+    float4 t4 = probeAtlas.Load(int3(baseX + 4, y, 0));
+    float4 t5 = probeAtlas.Load(int3(baseX + 5, y, 0));
+    float4 t6 = probeAtlas.Load(int3(baseX + 6, y, 0));
+
+    float3 c0 = t0.xyz;
+    float3 c1 = float3(t0.w, t1.x, t1.y);
+    float3 c2 = float3(t1.z, t1.w, t2.x);
+    float3 c3 = t2.yzw;
+    float3 c4 = t3.xyz;
+    float3 c5 = float3(t3.w, t4.x, t4.y);
+    float3 c6 = float3(t4.z, t4.w, t5.x);
+    float3 c7 = t5.yzw;
+    float3 c8 = t6.xyz;
+
+    float x = n.x, yn = n.y, z = n.z;
+    float b0 = 0.282095;
+    float b1 = 0.488603 * yn;
+    float b2 = 0.488603 * z;
+    float b3 = 0.488603 * x;
+    float b4 = 1.092548 * x * yn;
+    float b5 = 1.092548 * yn * z;
+    float b6 = 0.315392 * (3.0 * z * z - 1.0);
+    float b7 = 1.092548 * x * z;
+    float b8 = 0.546274 * (x * x - yn * yn);
+
+    float3 irr = c0 * b0 + c1 * b1 + c2 * b2 + c3 * b3 +
+                 c4 * b4 + c5 * b5 + c6 * b6 + c7 * b7 + c8 * b8;
+    return max(irr, float3(0.0));
+}
+
+// Trilinearly interpolates a 3D SH9 irradiance probe volume packed into a 2D atlas.
+public float3 sampleProbeVolumeSH9(Sampler2D probeAtlas, float3 worldPos, float3 normal,
+                                   float4 boundsMin, float4 boundsMax, float4 gridInfo) {
+    int nx = max(int(boundsMax.w + 0.5), 1);
+    int ny = max(int(gridInfo.x + 0.5), 1);
+    int nz = max(int(gridInfo.y + 0.5), 1);
+    float flipY = gridInfo.z;
+    float3 span = max(boundsMax.xyz - boundsMin.xyz, float3(1e-5));
+    float3 uvw = clamp((worldPos - boundsMin.xyz) / span, float3(0.0), float3(1.0));
+    float3 g = uvw * float3(float(nx - 1), float(ny - 1), float(nz - 1));
+    int x0 = clamp(int(floor(g.x)), 0, nx - 1);
+    int y0 = clamp(int(floor(g.y)), 0, ny - 1);
+    int z0 = clamp(int(floor(g.z)), 0, nz - 1);
+    int x1 = min(x0 + 1, nx - 1);
+    int y1 = min(y0 + 1, ny - 1);
+    int z1 = min(z0 + 1, nz - 1);
+    float3 f = g - float3(float(x0), float(y0), float(z0));
+
+    float3 c000 = evalProbeSH9At(probeAtlas, x0, y0, z0, ny, nz, flipY, normal);
+    float3 c100 = evalProbeSH9At(probeAtlas, x1, y0, z0, ny, nz, flipY, normal);
+    float3 c010 = evalProbeSH9At(probeAtlas, x0, y1, z0, ny, nz, flipY, normal);
+    float3 c110 = evalProbeSH9At(probeAtlas, x1, y1, z0, ny, nz, flipY, normal);
+    float3 c001 = evalProbeSH9At(probeAtlas, x0, y0, z1, ny, nz, flipY, normal);
+    float3 c101 = evalProbeSH9At(probeAtlas, x1, y0, z1, ny, nz, flipY, normal);
+    float3 c011 = evalProbeSH9At(probeAtlas, x0, y1, z1, ny, nz, flipY, normal);
+    float3 c111 = evalProbeSH9At(probeAtlas, x1, y1, z1, ny, nz, flipY, normal);
+
+    float3 c00 = lerp(c000, c100, f.x);
+    float3 c10 = lerp(c010, c110, f.x);
+    float3 c01 = lerp(c001, c101, f.x);
+    float3 c11 = lerp(c011, c111, f.x);
+    return lerp(lerp(c00, c10, f.y), lerp(c01, c11, f.y), f.z);
+}
+
 public float3 diffuseProbe(float3 n, float3 positiveX, float3 negativeX,
                            float3 positiveY, float3 negativeY, float3 positiveZ, float3 negativeZ) {
     float3 weights = n * n;

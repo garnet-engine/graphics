@@ -10,6 +10,7 @@ module Garnet::Graphics
     getter block = Shaders::Mesh3D::Draw3D.new
     @shadow_bottom_up = false
     @debug_view = DebugView3D::Lit
+    @probe_grid : StaticArray(Float32, 3) = StaticArray[0_f32, 0_f32, 0_f32]
 
     # Sets the values shared by every draw of a frame. *shadow_bottom_up*
     # says the renderer stores the shadow atlas with its rows bottom-up;
@@ -18,8 +19,12 @@ module Garnet::Graphics
               spots : Indexable(Float32), bound_shadows : Indexable(Float32), cascade_shadows : Indexable(Float32),
               scene_env : Indexable(Float32), shadow_view : Garnet::Math::Mat4, shadow : Indexable(Float32),
               clip_plane : Indexable(Float32), inverse_view_projection : Garnet::Math::Mat4, shadow_bottom_up : Bool,
-              debug_view : DebugView3D = DebugView3D::Lit) : self
+              debug_view : DebugView3D = DebugView3D::Lit,
+              previous_view_projection : Garnet::Math::Mat4? = nil,
+              probe_volume : ProbeVolume3D? = nil, probe_bottom_up : Bool = false,
+              extra_light_count : Int32 = 0, extra_lights_bottom_up : Bool = false) : self
       block.view_projection = view_projection
+      block.previous_view_projection = previous_view_projection || view_projection
       vectors(environment, 23) { |index, vector| block.set_environment(index, vector) }
       vectors(probe, 6) { |index, vector| block.set_diffuse_probe(index, vector) }
       vectors(spots, 8) { |index, vector| block.set_spot_cones(index, vector) }
@@ -30,6 +35,19 @@ module Garnet::Graphics
       block.shadow = shadow
       block.clip_plane = clip_plane
       block.inverse_view_projection = inverse_view_projection
+      if volume = probe_volume
+        lo = volume.bounds.minimum
+        hi = volume.bounds.maximum
+        block.probe_bounds_min = vec4(lo.x, lo.y, lo.z, 1_f32)
+        block.probe_bounds_max = vec4(hi.x, hi.y, hi.z, volume.nx.to_f32)
+        @probe_grid = vec3(volume.ny.to_f32, volume.nz.to_f32, flag(probe_bottom_up))
+      else
+        block.probe_bounds_min = StaticArray(Float32, 4).new(0_f32)
+        block.probe_bounds_max = StaticArray(Float32, 4).new(0_f32)
+        @probe_grid = StaticArray(Float32, 3).new(0_f32)
+      end
+      block.probe_grid = StaticArray[@probe_grid[0], @probe_grid[1], @probe_grid[2], 0_f32]
+      block.cluster_params = StaticArray[extra_light_count.clamp(0, 248).to_f32, flag(extra_lights_bottom_up), 0_f32, 0_f32]
       @shadow_bottom_up = shadow_bottom_up
       @debug_view = debug_view
       self
@@ -44,13 +62,17 @@ module Garnet::Graphics
     # distance and the NDC y sign of window coordinates. *uv_sets* is how
     # many UV sets the renderer bound (vertex inputs 1 and 6-8); by default
     # one when *uvs*, otherwise none. *lightmap_bottom_up* says the renderer
-    # stores the material's lightmap with its rows bottom-up.
+    # stores the material's lightmap with its rows bottom-up. *tangents* says
+    # the mesh provides a vertex tangent stream (location 9).
     def draw(batch : DrawBatch3D, *, uvs : Bool, uv_sets : Int32? = nil, normals : Bool, colors : Bool, premultiplied : Bool,
              base_bottom_up : Bool, map_flags : Indexable(Float32), outline : Indexable(Float32),
-             scene_depth_params : Indexable(Float32), lightmap_bottom_up : Bool = false) : Bytes
+             scene_depth_params : Indexable(Float32), lightmap_bottom_up : Bool = false,
+             tangents : Bool = false, previous_model : Garnet::Math::Mat4? = nil) : Bytes
       draw = batch.draw
       material = draw.material
-      batch.each_transform { |matrix, index| block.set_models(index, matrix) }
+      batch.each_transform { |matrix, index| block.set_models(index, matrix) if index < DrawBatch3D::MAX_INSTANCES }
+      block.previous_model = previous_model || draw.previous_transform || draw.transform
+      block.probe_grid = StaticArray[@probe_grid[0], @probe_grid[1], @probe_grid[2], flag(tangents)]
       tint = material.tint
       block.tint = StaticArray[tint.red, tint.green, tint.blue, tint.alpha]
       block.material = StaticArray[material.alpha.value.to_f32, material.cutoff, material.unlit? ? 1_f32 : 0_f32, material.uv_set.to_f32]
@@ -83,6 +105,14 @@ module Garnet::Graphics
 
     private def flag(value : Bool) : Float32
       value ? 1_f32 : 0_f32
+    end
+
+    private def vec3(x : Float32, y : Float32, z : Float32) : StaticArray(Float32, 3)
+      StaticArray[x, y, z]
+    end
+
+    private def vec4(x : Float32, y : Float32, z : Float32, w : Float32) : StaticArray(Float32, 4)
+      StaticArray[x, y, z, w]
     end
 
     private def vectors(values : Indexable(Float32), count : Int32, & : Int32, StaticArray(Float32, 4) ->) : Nil
