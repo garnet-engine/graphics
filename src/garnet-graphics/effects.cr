@@ -519,7 +519,7 @@ module Garnet::Graphics
     getter shadow_softness : Float32
 
     def initialize(@lighting : Lighting2D, viewport_width : Number, viewport_height : Number,
-                   normal_map : Texture | Material2D | Nil = nil, *, specular_map : Texture? = nil,
+                   normal_map : (Texture | Material2D)? = nil, *, specular_map : Texture? = nil,
                    normal_scale : Number? = nil, shininess : Number? = nil,
                    shadow_softness : Number = 0_f32)
       @viewport_width = viewport_width.to_f32
