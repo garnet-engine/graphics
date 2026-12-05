@@ -127,9 +127,14 @@ module Garnet::Graphics
   struct CanvasShader2D
     getter name : String
     getter glsl : String
+    getter essl : String
     getter metal : String
+    getter metal_ios : String
+    getter metal_function : String
     getter hlsl : String
+    getter spirv : Bytes
     getter parameters : Hash(String, Float32)
+    getter parameter_order : Array(String)
 
     def initialize(
       @name : String,
@@ -137,13 +142,51 @@ module Garnet::Graphics
       @metal : String = "",
       @hlsl : String = "",
       @parameters : Hash(String, Float32) = {} of String => Float32,
+      *,
+      @spirv : Bytes = Bytes.empty,
+      @essl : String = "",
+      @metal_ios : String = "",
+      @metal_function : String = "",
+      parameter_order : Array(String)? = nil,
     )
+      @parameter_order = parameter_order || @parameters.keys.sort!
     end
 
     def with_param(key : String, value : Float32) : self
       updated = @parameters.dup
       updated[key] = value
-      self.class.new(@name, @glsl, @metal, @hlsl, updated)
+      order = @parameter_order.includes?(key) ? @parameter_order.dup : (@parameter_order + [key])
+      self.class.new(@name, @glsl, @metal, @hlsl, updated,
+        spirv: @spirv, essl: @essl, metal_ios: @metal_ios,
+        metal_function: @metal_function, parameter_order: order)
+    end
+
+    # Packs `#parameters` in `#parameter_order` into a 16-byte-aligned std140
+    # float buffer (matching `ConstantBuffer` binding 4).
+    def pack_parameters : Bytes
+      return Bytes.empty if @parameter_order.empty?
+      size = ((@parameter_order.size * 4 + 15) // 16) * 16
+      bytes = Bytes.new(size)
+      @parameter_order.each_with_index do |key, index|
+        IO::ByteFormat::LittleEndian.encode(@parameters[key]? || 0_f32, bytes[index * 4, 4])
+      end
+      bytes
+    end
+
+    # Converts this canvas shader into a `Fragment2D` accepted by all 4 renderers.
+    def to_fragment : Fragment2D
+      fields = @parameter_order.map_with_index do |key, index|
+        ShaderField.new(key, "float", index * 4, nil, {} of String => Array(Float64 | String))
+      end
+      size = @parameter_order.empty? ? 0 : ((@parameter_order.size * 4 + 15) // 16) * 16
+      Fragment2D.custom(@name, spirv: @spirv, metal: @metal, metal_ios: @metal_ios,
+        metal_function: @metal_function, glsl: @glsl, essl: @essl, hlsl: @hlsl,
+        parameter_size: size, parameter_fields: fields)
+    end
+
+    # Builds a `CanvasShaderPass` ready for `Material` or `EffectChain`.
+    def pass(*, secondary : Texture? = nil, aux : Texture? = nil) : CanvasShaderPass
+      CanvasShaderPass.new(self, secondary: secondary, aux: aux)
     end
   end
 

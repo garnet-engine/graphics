@@ -57,6 +57,10 @@
       "stage": "fragment"
     },
     {
+      "name": "msdfTextFragment",
+      "stage": "fragment"
+    },
+    {
       "name": "presentVertex",
       "stage": "vertex"
     },
@@ -144,6 +148,13 @@
       "block": "ColorGradeParams"
     },
     {
+      "name": "msdfText",
+      "kind": "uniform_block",
+      "set": 0,
+      "binding": 4,
+      "block": "MsdfTextParams"
+    },
+    {
       "name": "image",
       "kind": "sampler2d",
       "set": 0,
@@ -187,7 +198,8 @@
     "bloomComposite": "garnet_block4",
     "colorLut": "garnet_block4",
     "vignette": "garnet_block4",
-    "colorGrade": "garnet_block4"
+    "colorGrade": "garnet_block4",
+    "msdfText": "garnet_block4"
   },
   "hlsl": {
     "shader_model": "5_1",
@@ -265,6 +277,13 @@
       },
       {
         "name": "colorGrade",
+        "kind": "cbv",
+        "register": "b4",
+        "index": 4,
+        "space": 0
+      },
+      {
+        "name": "msdfText",
         "kind": "cbv",
         "register": "b4",
         "index": 4,
@@ -649,6 +668,60 @@
           "type": "float",
           "offset": 48,
           "size": 4
+        }
+      ]
+    },
+    {
+      "name": "MsdfTextParams",
+      "size": 64,
+      "fields": [
+        {
+          "name": "pxRange",
+          "type": "float",
+          "offset": 0,
+          "size": 4
+        },
+        {
+          "name": "mode",
+          "type": "float",
+          "offset": 4,
+          "size": 4
+        },
+        {
+          "name": "outlineWidth",
+          "type": "float",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "shadowSoftness",
+          "type": "float",
+          "offset": 12,
+          "size": 4
+        },
+        {
+          "name": "outlineColor",
+          "type": "float4",
+          "offset": 16,
+          "size": 16
+        },
+        {
+          "name": "shadowColor",
+          "type": "float4",
+          "offset": 32,
+          "size": 16
+        },
+        {
+          "name": "shadowOffset",
+          "type": "float2",
+          "offset": 48,
+          "size": 8
+        },
+        {
+          "name": "atlasSize",
+          "type": "float2",
+          "offset": 56,
+          "size": 8
         }
       ]
     },

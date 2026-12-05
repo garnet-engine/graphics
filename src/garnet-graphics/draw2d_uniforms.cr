@@ -38,6 +38,7 @@ module Garnet::Graphics
     @upscale = Shaders::Draw2DPost::UpscaleParams.new
     @lighting_2d = Shaders::Draw2DPost::Lighting2DParams.new
     @motion_blur = Shaders::Draw2DPost::MotionBlurParams.new
+    @msdf_text = Shaders::Draw2D::MsdfTextParams.new
     @flip_y : Float32
     @zero_to_one_depth : Float32
 
@@ -181,6 +182,11 @@ module Garnet::Graphics
       when Lighting2DPass
         unmasked(material, "Lighting2D") if effect.normal_map
         lighting_2d_params(effect)
+      when MsdfTextEffect
+        msdf_text_params(effect, material)
+      when CanvasShaderPass
+        unmasked(material, "CanvasShader") if effect.secondary
+        effect.parameter_bytes
       else
         raise ArgumentError.new("Unsupported material effect #{effect.class}")
       end
@@ -297,6 +303,12 @@ module Garnet::Graphics
       block.viewport = StaticArray[pass.viewport_width, pass.viewport_height]
       block.normal_map = flag(!pass.normal_map.nil?)
       block.ambient = StaticArray[ambient.red, ambient.green, ambient.blue]
+      block.material_params = StaticArray[
+        flag(!pass.specular_map.nil?),
+        pass.normal_scale,
+        pass.shininess,
+        pass.shadow_softness,
+      ]
       count.times do |index|
         light = lights[index]
         kind = case light.kind
@@ -307,7 +319,34 @@ module Garnet::Graphics
         block.set_light_placement(index, StaticArray[light.position.x, light.position.y, light.radius, light.height])
         block.set_light_color(index, StaticArray[light.color.red, light.color.green, light.color.blue, light.intensity])
         block.set_light_shape(index, StaticArray[light.direction.x, light.direction.y, light.inner_cos, kind])
+        block.set_light_flags(index, StaticArray[flag(light.casts_shadows?), 0_f32, 0_f32, 0_f32])
       end
+      occ_index = 0
+      pass.lighting.occluders.each do |occluder|
+        break if occ_index >= 64
+        occluder.each_segment do |seg_a, seg_b|
+          break if occ_index >= 64
+          block.set_occluders(occ_index, StaticArray[seg_a.x, seg_a.y, seg_b.x, seg_b.y])
+          occ_index += 1
+        end
+      end
+      block.occluder_count = occ_index.to_f32
+      block.bytes
+    end
+
+    private def msdf_text_params(effect : MsdfTextEffect, material : Material) : Bytes
+      block = @msdf_text.clear
+      tex = material.region.texture
+      outline = effect.outline_color
+      shadow = effect.shadow_color
+      block.px_range = effect.px_range
+      block.mode = effect.mode.value.to_f32
+      block.outline_width = effect.outline_width
+      block.shadow_softness = effect.shadow_softness
+      block.outline_color = StaticArray[outline.red, outline.green, outline.blue, outline.alpha]
+      block.shadow_color = StaticArray[shadow.red, shadow.green, shadow.blue, shadow.alpha]
+      block.shadow_offset = StaticArray[effect.shadow_offset.x, effect.shadow_offset.y]
+      block.atlas_size = StaticArray[tex.width.to_f32, tex.height.to_f32]
       block.bytes
     end
 

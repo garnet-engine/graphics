@@ -746,4 +746,33 @@ module Garnet::Graphics
       end
     end
   end
+
+  # Default `Content::Importer` for Aseprite documents (`.ase`, `.aseprite`).
+  # Validates the binary file on import and renders a frame-0 thumbnail.
+  class AsepriteImporter < Content::Importer
+    def kind : String
+      "spritesheet"
+    end
+
+    def extensions : Array(String)
+      [".ase", ".aseprite"]
+    end
+
+    def import(source : Content::Source, settings : JSON::Any, output : IO) : Nil
+      bytes = source.open(&.getb_to_end)
+      Aseprite::Document.load(Content::MemorySource.new(bytes))
+      output.write(bytes)
+    end
+
+    def thumbnail(source : Content::Source, settings : JSON::Any) : Bytes?
+      doc = Aseprite::Document.load(source)
+      return if doc.frames.empty?
+      Thumbnail.encode(doc.frame_image(0))
+    rescue
+      nil
+    end
+  end
+
+  ASEPRITE_IMPORTER = AsepriteImporter.new
+  Content::Importer.register(ASEPRITE_IMPORTER)
 end

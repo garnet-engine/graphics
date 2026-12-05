@@ -504,22 +504,50 @@ module Garnet::Graphics
 
   # GPU 2D Dynamic Lighting pass (`lighting2dFragment`
   # in `shaders/draw2d_post.slang`): shades a 2D scene texture
-  # with ambient plus up to 8 point/spot/directional `Light2D` sources and an
-  # optional tangent-space normal map.
+  # with ambient plus up to 8 point/spot/directional `Light2D` sources,
+  # analytic GPU 2D shadow casting against up to 64 `Occluder2D` segments,
+  # an optional tangent-space normal map (`maskImage`), and an optional
+  # specular map (`auxImage`).
   class Lighting2DPass < ImageEffect
     getter lighting : Lighting2D
     getter viewport_width : Float32
     getter viewport_height : Float32
     getter normal_map : Texture?
+    getter specular_map : Texture?
+    getter normal_scale : Float32
+    getter shininess : Float32
+    getter shadow_softness : Float32
 
     def initialize(@lighting : Lighting2D, viewport_width : Number, viewport_height : Number,
-                   @normal_map : Texture? = nil)
+                   normal_map : (Texture | Material2D)? = nil, *, specular_map : Texture? = nil,
+                   normal_scale : Number? = nil, shininess : Number? = nil,
+                   shadow_softness : Number = 0_f32)
       @viewport_width = viewport_width.to_f32
       @viewport_height = viewport_height.to_f32
+      case normal_map
+      when Material2D
+        @normal_map = normal_map.normal_map
+        @specular_map = specular_map || normal_map.specular_map
+        @normal_scale = (normal_scale || normal_map.normal_scale).to_f32
+        @shininess = (shininess || normal_map.shininess).to_f32
+      else
+        @normal_map = normal_map
+        @specular_map = specular_map
+        @normal_scale = (normal_scale || 1_f32).to_f32
+        @shininess = (shininess || 16_f32).to_f32
+      end
+      @shadow_softness = shadow_softness.to_f32
+      validate!
+    end
+
+    private def validate! : Nil
       unless @viewport_width.finite? && @viewport_width > 0_f32 &&
              @viewport_height.finite? && @viewport_height > 0_f32
         raise ArgumentError.new("Lighting2DPass requires positive viewport dimensions")
       end
+      raise ArgumentError.new("Lighting2DPass normal_scale must be finite") unless @normal_scale.finite?
+      raise ArgumentError.new("Lighting2DPass shininess must be positive") unless @shininess.finite? && @shininess > 0_f32
+      raise ArgumentError.new("Lighting2DPass shadow_softness must be nonnegative") unless @shadow_softness.finite? && @shadow_softness >= 0_f32
     end
   end
 

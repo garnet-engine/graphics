@@ -410,16 +410,20 @@ module Garnet::Graphics::Shaders::Draw2DPost
 
   # Packs `Lighting2DParams` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Lighting2DParams
-    SIZE = 432
+    SIZE = 1600
 
     FIELDS = [
       Field.new("lightCount", "float", 0, nil, {} of String => Array(Float64 | String)),
       Field.new("viewport", "float2", 8, nil, {} of String => Array(Float64 | String)),
       Field.new("normalMap", "float", 16, nil, {} of String => Array(Float64 | String)),
       Field.new("ambient", "float3", 32, nil, {} of String => Array(Float64 | String)),
+      Field.new("occluderCount", "float", 44, nil, {} of String => Array(Float64 | String)),
       Field.new("lightPlacement", "float4", 48, 8, {} of String => Array(Float64 | String)),
       Field.new("lightColor", "float4", 176, 8, {} of String => Array(Float64 | String)),
       Field.new("lightShape", "float4", 304, 8, {} of String => Array(Float64 | String)),
+      Field.new("materialParams", "float4", 432, nil, {} of String => Array(Float64 | String)),
+      Field.new("lightFlags", "float4", 448, 8, {} of String => Array(Float64 | String)),
+      Field.new("occluders", "float4", 576, 64, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -455,6 +459,12 @@ module Garnet::Graphics::Shaders::Draw2DPost
     # Sets `ambient` (float3).
     def ambient=(value : Indexable(Float32)) : Indexable(Float32)
       write_vector(32, value, 3)
+      value
+    end
+
+    # Sets `occluderCount` (float).
+    def occluder_count=(value : Float32) : Float32
+      put(44, value)
       value
     end
 
@@ -500,6 +510,42 @@ module Garnet::Graphics::Shaders::Draw2DPost
       raise ArgumentError.new("lightShape holds 8 elements, not #{values.size}") if values.size > 8
       @bytes[304, 128].fill(0_u8)
       values.each_with_index { |value, index| set_light_shape(index, value) }
+      values
+    end
+
+    # Sets `materialParams` (float4).
+    def material_params=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(432, value, 4)
+      value
+    end
+
+    # Sets element *index* of `lightFlags` (float4[8]).
+    def set_light_flags(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("lightFlags index #{index} outside 0...8") unless 0 <= index < 8
+      write_vector(448 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `lightFlags` and zeroes the rest.
+    def light_flags=(values : Indexable) : Indexable
+      raise ArgumentError.new("lightFlags holds 8 elements, not #{values.size}") if values.size > 8
+      @bytes[448, 128].fill(0_u8)
+      values.each_with_index { |value, index| set_light_flags(index, value) }
+      values
+    end
+
+    # Sets element *index* of `occluders` (float4[64]).
+    def set_occluders(index : Int, value : Indexable(Float32)) : self
+      raise IndexError.new("occluders index #{index} outside 0...64") unless 0 <= index < 64
+      write_vector(576 + index.to_i32 * 16, value, 4)
+      self
+    end
+
+    # Sets the first `values.size` elements of `occluders` and zeroes the rest.
+    def occluders=(values : Indexable) : Indexable
+      raise ArgumentError.new("occluders holds 64 elements, not #{values.size}") if values.size > 64
+      @bytes[576, 1024].fill(0_u8)
+      values.each_with_index { |value, index| set_occluders(index, value) }
       values
     end
 

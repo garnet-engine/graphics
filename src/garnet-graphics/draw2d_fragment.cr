@@ -6,6 +6,9 @@ module Garnet::Graphics
   # `Shaders::Draw2DPost`); both have the same fields.
   alias Draw2DEntry = Shaders::Draw2D::Entry | Shaders::Draw2DPost::Entry
 
+  # Either a built-in `Draw2DFragment` stage or a custom `Fragment2D` program.
+  alias Draw2DStage = Draw2DFragment | Fragment2D
+
   # The fragment stages of the 2D pipeline. `Draw` is `draw2dFragment`, the
   # draw path (image, mask, tints, gradient and pattern paints); every other
   # member is one image effect's own stage, from `shaders/draw2d.slang` or,
@@ -36,6 +39,17 @@ module Garnet::Graphics
     Lighting2D     = 15
     ColorGrade     = 16
     MotionBlur     = 17
+    MsdfText       = 18
+
+    # The stage (built-in `Draw2DFragment` or custom `Fragment2D`) that draws
+    # *material*.
+    def self.stage_for(material : Material) : Draw2DStage
+      if pass = material.effect.as?(CanvasShaderPass)
+        pass.fragment
+      else
+        for(material.effect)
+      end
+    end
 
     # The stage that draws *material*: its effect's, or `Draw` without one.
     # Raises `ArgumentError` for an effect the 2D pipeline cannot draw.
@@ -65,6 +79,7 @@ module Garnet::Graphics
       when Graphics::Lighting2DPass   then Lighting2D
       when Graphics::ColorGrade       then ColorGrade
       when Graphics::MotionBlurPass   then MotionBlur
+      when Graphics::MsdfTextEffect   then MsdfText
       else
         raise ArgumentError.new("Unsupported material effect #{effect.class}")
       end
@@ -92,6 +107,7 @@ module Garnet::Graphics
       in Lighting2D     then Shaders::Draw2DPost::LIGHTING2D_FRAGMENT
       in ColorGrade     then Shaders::Draw2D::COLOR_GRADE_FRAGMENT
       in MotionBlur     then Shaders::Draw2DPost::MOTION_BLUR_FRAGMENT
+      in MsdfText       then Shaders::Draw2D::MSDF_TEXT_FRAGMENT
       end
     end
   end
