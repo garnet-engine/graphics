@@ -35,6 +35,7 @@ module Garnet::Graphics
     Upscale        = 14
     Lighting2D     = 15
     ColorGrade     = 16
+    MotionBlur     = 17
 
     # The stage that draws *material*: its effect's, or `Draw` without one.
     # Raises `ArgumentError` for an effect the 2D pipeline cannot draw.
@@ -63,6 +64,7 @@ module Garnet::Graphics
       when Graphics::UpscalerPass     then Upscale
       when Graphics::Lighting2DPass   then Lighting2D
       when Graphics::ColorGrade       then ColorGrade
+      when Graphics::MotionBlurPass   then MotionBlur
       else
         raise ArgumentError.new("Unsupported material effect #{effect.class}")
       end
@@ -89,6 +91,7 @@ module Garnet::Graphics
       in Upscale        then Shaders::Draw2DPost::UPSCALE_FRAGMENT
       in Lighting2D     then Shaders::Draw2DPost::LIGHTING2D_FRAGMENT
       in ColorGrade     then Shaders::Draw2D::COLOR_GRADE_FRAGMENT
+      in MotionBlur     then Shaders::Draw2DPost::MOTION_BLUR_FRAGMENT
       end
     end
   end

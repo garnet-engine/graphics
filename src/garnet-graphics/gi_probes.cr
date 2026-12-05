@@ -177,10 +177,18 @@ module Garnet::Graphics
       )
     end
 
+    @atlas_texture : Texture? = nil
+
     def set_probe(ix : Int32, iy : Int32, iz : Int32, sh : SH9, sky : Float32 = 1_f32) : Nil
       idx = index_of(ix, iy, iz)
       @probes[idx] = sh
       @sky_occlusion[idx] = sky.clamp(0_f32, 1_f32)
+      @atlas_texture = nil
+    end
+
+    # Cached 2D `RGBA16F` atlas (`nx * 7` x `ny * nz`) for GPU SH9 probe sampling.
+    def atlas_texture : Texture
+      @atlas_texture ||= Texture.new(VolumeTextureData.probe_volume_atlas_2d(self))
     end
 
     # Trilinearly interpolates the SH9 probe volume at *world_pos* and evaluates diffuse irradiance.

@@ -80,7 +80,7 @@ describe G2D::Draw2DUniforms do
   end
 
   it "binds the same slots on every backend and builds every target" do
-    shared = {"image" => 0, "maskImage" => 1, "draw" => 2, "vertexTint" => 3}
+    shared = {"image" => 0, "maskImage" => 1, "draw" => 2, "vertexTint" => 3, "auxImage" => 5}
     programs = [Draw2DShaders::BINDINGS, G2D::Shaders::Draw2DPost::BINDINGS]
     programs.each do |bindings|
       bindings.reject { |_, binding| binding == G2D::Draw2DUniforms::PARAMS_BINDING }.should eq(shared)
@@ -88,11 +88,11 @@ describe G2D::Draw2DUniforms do
     G2D::Draw2DUniforms::PARAMS_BINDING.should eq(4)
     Draw2DShaders::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[paint blend displacement colorMatrix blur
       toneMap bloomThreshold bloomComposite colorLut vignette colorGrade])
-    G2D::Shaders::Draw2DPost::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[depthOfFieldParams ssr taa upscale lighting2d])
+    G2D::Shaders::Draw2DPost::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[depthOfFieldParams ssr taa upscale lighting2d motionBlur])
     Draw2DShaders::GL_BLOCKS.values.uniq!.should eq(["garnet_block2", "garnet_block4"])
     # One root signature: every program's registers are among Draw2D's.
     registers = Draw2DShaders::HLSL_REGISTERS.map { |register| register[1..] }.uniq!
-    registers.should eq([{:cbv, 4, 0}, {:srv, 0, 0}, {:sampler, 0, 0}, {:srv, 1, 0}, {:sampler, 1, 0}, {:cbv, 2, 0}, {:srv, 3, 0}, {:sampler, 3, 0}])
+    registers.should eq([{:cbv, 4, 0}, {:srv, 0, 0}, {:sampler, 0, 0}, {:srv, 1, 0}, {:sampler, 1, 0}, {:cbv, 2, 0}, {:srv, 3, 0}, {:sampler, 3, 0}, {:srv, 5, 0}, {:sampler, 5, 0}])
     G2D::Shaders::Draw2DPost::HLSL_REGISTERS.each do |register|
       registers.should contain(register[1..])
     end
@@ -103,7 +103,7 @@ describe G2D::Draw2DUniforms do
                                                   "bloomThresholdFragment", "bloomCompositeFragment", "colorLutFragment",
                                                   "vignetteFragment", "colorGradeFragment", "presentVertex", "presentFragment"])
     G2D::Shaders::Draw2DPost::ENTRIES.map(&.name).should eq(["depthOfFieldFragment", "ssrFragment", "taaFragment",
-                                                             "upscaleFragment", "lighting2dFragment"])
+                                                             "upscaleFragment", "lighting2dFragment", "motionBlurFragment"])
     entries = Draw2DShaders::ENTRIES.map(&.as(G2D::Draw2DEntry)) + G2D::Shaders::Draw2DPost::ENTRIES.map(&.as(G2D::Draw2DEntry))
     entries.each do |entry|
       entry.spirv.should_not be_empty

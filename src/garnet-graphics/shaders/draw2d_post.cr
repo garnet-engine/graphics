@@ -50,8 +50,16 @@ module Garnet::Graphics::Shaders::Draw2DPost
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/lighting2dFragment.glsl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/lighting2dFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/lighting2dFragment.hlsl") }})
+  MOTION_BLUR_FRAGMENT = Entry.new("motionBlurFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/motionBlurFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/motionBlurFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/motionBlurFragment.ios.metal") }},
+    "motionBlurFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/motionBlurFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/motionBlurFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d_post/motionBlurFragment.hlsl") }})
 
-  ENTRIES = [DEPTH_OF_FIELD_FRAGMENT, SSR_FRAGMENT, TAA_FRAGMENT, UPSCALE_FRAGMENT, LIGHTING2D_FRAGMENT]
+  ENTRIES = [DEPTH_OF_FIELD_FRAGMENT, SSR_FRAGMENT, TAA_FRAGMENT, UPSCALE_FRAGMENT, LIGHTING2D_FRAGMENT, MOTION_BLUR_FRAGMENT]
 
   # Descriptor set 0 bindings. Metal buffer, texture and sampler indices equal these.
   BINDINGS = {
@@ -60,10 +68,12 @@ module Garnet::Graphics::Shaders::Draw2DPost
     "taa"                => 4,
     "upscale"            => 4,
     "lighting2d"         => 4,
+    "motionBlur"         => 4,
     "image"              => 0,
     "maskImage"          => 1,
     "draw"               => 2,
     "vertexTint"         => 3,
+    "auxImage"           => 5,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
@@ -75,6 +85,7 @@ module Garnet::Graphics::Shaders::Draw2DPost
     {"taa", :cbv, 4, 0},
     {"upscale", :cbv, 4, 0},
     {"lighting2d", :cbv, 4, 0},
+    {"motionBlur", :cbv, 4, 0},
     {"image", :srv, 0, 0},
     {"image", :sampler, 0, 0},
     {"maskImage", :srv, 1, 0},
@@ -82,6 +93,8 @@ module Garnet::Graphics::Shaders::Draw2DPost
     {"draw", :cbv, 2, 0},
     {"vertexTint", :srv, 3, 0},
     {"vertexTint", :sampler, 3, 0},
+    {"auxImage", :srv, 5, 0},
+    {"auxImage", :sampler, 5, 0},
   ]
 
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each
@@ -93,6 +106,7 @@ module Garnet::Graphics::Shaders::Draw2DPost
     "taa"                => "garnet_block4",
     "upscale"            => "garnet_block4",
     "lighting2d"         => "garnet_block4",
+    "motionBlur"         => "garnet_block4",
   }
 
   # Packs `DepthOfFieldParams` in its std140 layout; upload `#bytes` to the uniform buffer.
@@ -183,6 +197,7 @@ module Garnet::Graphics::Shaders::Draw2DPost
       Field.new("roughnessCutoff", "float", 156, nil, {} of String => Array(Float64 | String)),
       Field.new("intensity", "float", 160, nil, {} of String => Array(Float64 | String)),
       Field.new("edgeFade", "float", 164, nil, {} of String => Array(Float64 | String)),
+      Field.new("useAux", "float", 168, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -275,6 +290,12 @@ module Garnet::Graphics::Shaders::Draw2DPost
       value
     end
 
+    # Sets `useAux` (float).
+    def use_aux=(value : Float32) : Float32
+      put(168, value)
+      value
+    end
+
     private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
       raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
       rows.times { |index| put(offset + index * 4, value[index]) }
@@ -293,6 +314,7 @@ module Garnet::Graphics::Shaders::Draw2DPost
       Field.new("blendFactor", "float", 0, nil, {} of String => Array(Float64 | String)),
       Field.new("varianceGamma", "float", 4, nil, {} of String => Array(Float64 | String)),
       Field.new("sharpening", "float", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("useVelocity", "float", 12, nil, {} of String => Array(Float64 | String)),
       Field.new("motion", "float2", 16, nil, {} of String => Array(Float64 | String)),
     ]
 
@@ -323,6 +345,12 @@ module Garnet::Graphics::Shaders::Draw2DPost
     # Sets `sharpening` (float).
     def sharpening=(value : Float32) : Float32
       put(8, value)
+      value
+    end
+
+    # Sets `useVelocity` (float).
+    def use_velocity=(value : Float32) : Float32
+      put(12, value)
       value
     end
 
@@ -478,6 +506,58 @@ module Garnet::Graphics::Shaders::Draw2DPost
     private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
       raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
       rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `MotionBlurParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct MotionBlurParams
+    SIZE = 16
+
+    FIELDS = [
+      Field.new("intensity", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("maxRadiusPx", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("samples", "float", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("reserved", "float", 12, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `intensity` (float).
+    def intensity=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `maxRadiusPx` (float).
+    def max_radius_px=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    # Sets `samples` (float).
+    def samples=(value : Float32) : Float32
+      put(8, value)
+      value
+    end
+
+    # Sets `reserved` (float).
+    def reserved=(value : Float32) : Float32
+      put(12, value)
+      value
     end
 
     private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil

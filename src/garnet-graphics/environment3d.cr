@@ -160,6 +160,53 @@ module Garnet::Graphics
       @lights.size
     end
 
+    # Number of lights beyond the 8 uniform-block light slots (up to 248).
+    def extra_light_count : Int32
+      count = @lights.size - UNIFORM_MAX_LIGHTS
+      count > 0 ? count : 0
+    end
+
+    # Packs lights `UNIFORM_MAX_LIGHTS...light_count` (up to 248 extra lights)
+    # into a `3 x extra_light_count` linear `RGBA16F` texture read by the 3D
+    # Forward+ shader (`clusterDataImage` at binding 12):
+    # - col 0: `(vector.xyz, range)`
+    # - col 1: `(color.rgb * intensity, inner_cos)`
+    # - col 2: `(spot_axis.xyz, outer_cos)`
+    def extra_lights_texture_data : TextureData?
+      extra = extra_light_count
+      return if extra == 0
+      floats = Array(Float32).new(extra * 3 * 4, 0_f32)
+      extra.times do |row|
+        light = @lights[UNIFORM_MAX_LIGHTS + row]
+        base = row * 12
+        floats[base] = light.vector.x
+        floats[base + 1] = light.vector.y
+        floats[base + 2] = light.vector.z
+        floats[base + 3] = light.range
+        floats[base + 4] = light.color.red * light.intensity
+        floats[base + 5] = light.color.green * light.intensity
+        floats[base + 6] = light.color.blue * light.intensity
+        cone = light.cone
+        floats[base + 7] = cone ? cone[0] : 0_f32
+        if beam = light.beam
+          floats[base + 8] = beam.x
+          floats[base + 9] = beam.y
+          floats[base + 10] = beam.z
+          floats[base + 11] = cone ? cone[1] : 0_f32
+        end
+      end
+      TextureData.new(TextureFormat::RGBA16F, 3, extra, [HalfFloat.pack(floats)], color_space: ColorSpace::Linear)
+    end
+
+    @extra_lights_texture : Texture? = nil
+
+    # Cached GPU texture carrying extra lights beyond `UNIFORM_MAX_LIGHTS`,
+    # or `nil` when `light_count <= UNIFORM_MAX_LIGHTS`.
+    def extra_lights_texture : Texture?
+      return if extra_light_count == 0
+      @extra_lights_texture ||= extra_lights_texture_data.try { |data| Texture.new(data) }
+    end
+
     def diffuse_probe_uniforms : Array(Float32)
       if probe = diffuse_probe
         values = Array(Float32).new(24, 0_f32)

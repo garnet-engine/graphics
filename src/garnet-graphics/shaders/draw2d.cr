@@ -150,6 +150,7 @@ module Garnet::Graphics::Shaders::Draw2D
     "maskImage"      => 1,
     "draw"           => 2,
     "vertexTint"     => 3,
+    "auxImage"       => 5,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
@@ -174,6 +175,8 @@ module Garnet::Graphics::Shaders::Draw2D
     {"draw", :cbv, 2, 0},
     {"vertexTint", :srv, 3, 0},
     {"vertexTint", :sampler, 3, 0},
+    {"auxImage", :srv, 5, 0},
+    {"auxImage", :sampler, 5, 0},
   ]
 
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each

@@ -37,23 +37,29 @@ module Garnet::Graphics
     @taa = Shaders::Draw2DPost::TAAParams.new
     @upscale = Shaders::Draw2DPost::UpscaleParams.new
     @lighting_2d = Shaders::Draw2DPost::Lighting2DParams.new
+    @motion_blur = Shaders::Draw2DPost::MotionBlurParams.new
+    @flip_y : Float32
+    @zero_to_one_depth : Float32
 
     # *flip_y* multiplies clip-space y (-1 where NDC y runs down the
     # framebuffer, as on Vulkan); *zero_to_one_depth* maps clip depth from
     # OpenGL's [-w, w] to [0, w] (Metal and Vulkan).
     def initialize(*, flip_y : Float32 = 1_f32, zero_to_one_depth : Bool = false)
-      @block.target = StaticArray[flip_y, flag(zero_to_one_depth), 0_f32, 0_f32]
+      @flip_y = flip_y
+      @zero_to_one_depth = flag(zero_to_one_depth)
+      @block.target = StaticArray[@flip_y, @zero_to_one_depth, 0_f32, 0_f32]
     end
 
     # Packs *draw* and returns the `Draw2D` block's bytes, which stay valid
     # until the next call; `#params` then holds its stage's parameter block.
     # *image* describes the region's texture as the renderer stores it and *mask* the secondary (mask or effect backdrop) texture.
-    # *image_bottom_up* and *mask_bottom_up* say a texture's rows are stored
+    # *image_bottom_up*, *mask_bottom_up* and *aux_bottom_up* say a texture's rows are stored
     # bottom-up; *vertex_tint* says a vertex tint image is bound;
     # *encode_output* encodes the output to sRGB for screens without
     # GL_FRAMEBUFFER_SRGB.
     def draw(draw : Draw, image : ImageInfo, mask : ImageInfo? = nil, *, image_bottom_up : Bool = false,
-             mask_bottom_up : Bool = false, vertex_tint : Bool = false, encode_output : Bool = false) : Bytes
+             mask_bottom_up : Bool = false, vertex_tint : Bool = false, encode_output : Bool = false,
+             aux_bottom_up : Bool = false) : Bytes
       material = draw.material
       region = material.region
       width = image.width.to_f32
@@ -66,6 +72,7 @@ module Garnet::Graphics
       block.flags = StaticArray[flag(region.rotated), flag(image.alpha_mode.premultiplied?),
         material.mask.try(&.shader_mode) || 0_f32, flag(mask.try(&.alpha_mode.premultiplied?) || false)]
       block.sources = StaticArray[flag(image_bottom_up), flag(mask_bottom_up), flag(vertex_tint), flag(encode_output)]
+      block.target = StaticArray[@flip_y, @zero_to_one_depth, flag(aux_bottom_up), 0_f32]
       @params = params(material)
       block.bytes
     end
@@ -154,7 +161,16 @@ module Garnet::Graphics
         block.blend_factor = cfg.blend_factor
         block.variance_gamma = cfg.variance_gamma
         block.sharpening = cfg.sharpening
+        block.use_velocity = flag(!effect.velocity.nil?)
         block.motion = StaticArray[effect.motion_u, effect.motion_v]
+        block.bytes
+      when MotionBlurPass
+        unmasked(material, "Motion blur")
+        block = @motion_blur.clear
+        cfg = effect.settings
+        block.intensity = cfg.intensity
+        block.max_radius_px = cfg.max_radius_px
+        block.samples = cfg.samples.to_f32
         block.bytes
       when UpscalerPass
         block = @upscale.clear
@@ -268,6 +284,7 @@ module Garnet::Graphics
       block.roughness_cutoff = cfg.roughness_cutoff
       block.intensity = cfg.intensity
       block.edge_fade = cfg.edge_fade
+      block.use_aux = flag(!pass.normal_roughness.nil?)
       block.bytes
     end
 

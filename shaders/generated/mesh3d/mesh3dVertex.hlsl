@@ -38,7 +38,7 @@ struct _Array_std140_vector_float_4_2
     float4 data[2];
 };
 
-static float _1004;
+static float _1163;
 
 cbuffer Draw3D_std140 : register(b2, space0)
 {
@@ -68,6 +68,12 @@ cbuffer Draw3D_std140 : register(b2, space0)
     _Array_std140_vector_float_4_2 draw_sceneEnv : packoffset(c765);
     float4 draw_lightmap : packoffset(c767);
     float4 draw_lightmapRect : packoffset(c768);
+    column_major float4x4 draw_previousViewProjection : packoffset(c769);
+    column_major float4x4 draw_previousModel : packoffset(c773);
+    float4 draw_probeBoundsMin : packoffset(c777);
+    float4 draw_probeBoundsMax : packoffset(c778);
+    float4 draw_probeGrid : packoffset(c779);
+    float4 draw_clusterParams : packoffset(c780);
 };
 
 
@@ -82,6 +88,7 @@ static float4 input_color;
 static float2 input_uv1;
 static float2 input_uv2;
 static float2 input_uv3;
+static float4 input_tangent;
 static float3 entryPointParam_mesh3dVertex_worldPosition;
 static float3 entryPointParam_mesh3dVertex_worldNormal;
 static float2 entryPointParam_mesh3dVertex_texcoord;
@@ -90,6 +97,9 @@ static float3 entryPointParam_mesh3dVertex_objectPosition;
 static float2 entryPointParam_mesh3dVertex_texcoord1;
 static float2 entryPointParam_mesh3dVertex_texcoord2;
 static float2 entryPointParam_mesh3dVertex_texcoord3;
+static float4 entryPointParam_mesh3dVertex_worldTangent;
+static float4 entryPointParam_mesh3dVertex_currClip;
+static float4 entryPointParam_mesh3dVertex_prevClip;
 
 struct SPIRV_Cross_Input
 {
@@ -102,6 +112,7 @@ struct SPIRV_Cross_Input
     float2 input_uv1 : TEXCOORD6;
     float2 input_uv2 : TEXCOORD7;
     float2 input_uv3 : TEXCOORD8;
+    float4 input_tangent : TEXCOORD9;
     uint gl_InstanceIndex : SV_InstanceID;
 };
 
@@ -115,164 +126,205 @@ struct SPIRV_Cross_Output
     float2 entryPointParam_mesh3dVertex_texcoord1 : TEXCOORD5;
     float2 entryPointParam_mesh3dVertex_texcoord2 : TEXCOORD6;
     float2 entryPointParam_mesh3dVertex_texcoord3 : TEXCOORD7;
+    float4 entryPointParam_mesh3dVertex_worldTangent : TEXCOORD8;
+    float4 entryPointParam_mesh3dVertex_currClip : TEXCOORD9;
+    float4 entryPointParam_mesh3dVertex_prevClip : TEXCOORD10;
     float4 gl_Position : SV_Position;
 };
 
 void vert_main()
 {
-    uint _39 = uint(gl_InstanceIndex);
-    float2 _971 = input_uv;
-    float3 _972 = input_normal;
-    float4 _973 = input_jointIndices;
-    float4 _974 = input_jointWeights;
-    float4 _975 = input_color;
-    float2 _976 = input_uv1;
-    float2 _977 = input_uv2;
-    float2 _978 = input_uv3;
-    float4x4 _559;
+    uint _41 = uint(gl_InstanceIndex);
+    float2 _1128 = input_uv;
+    float3 _1129 = input_normal;
+    float4 _1130 = input_jointIndices;
+    float4 _1131 = input_jointWeights;
+    float4 _1132 = input_color;
+    float2 _1133 = input_uv1;
+    float2 _1134 = input_uv2;
+    float2 _1135 = input_uv3;
+    float4 _1136 = input_tangent;
+    float4 _664 = float4(input_position, 1.0f);
+    float4x4 _651;
+    float4x4 _652;
     if (draw_attributes.w > 0.0f)
     {
-        int4 _582 = int4(_973);
-        int _586 = _582.x;
-        int _600 = _582.y;
-        int _626 = _582.z;
-        int _652 = _582.w;
-        _559 = mul(draw_models.data[_39], float4x4((((draw_joints.data[_586][0] * _974.x) + (draw_joints.data[_600][0] * _974.y)) + (draw_joints.data[_626][0] * _974.z)) + (draw_joints.data[_652][0] * _974.w), (((draw_joints.data[_586][1] * _974.x) + (draw_joints.data[_600][1] * _974.y)) + (draw_joints.data[_626][1] * _974.z)) + (draw_joints.data[_652][1] * _974.w), (((draw_joints.data[_586][2] * _974.x) + (draw_joints.data[_600][2] * _974.y)) + (draw_joints.data[_626][2] * _974.z)) + (draw_joints.data[_652][2] * _974.w), (((draw_joints.data[_586][3] * _974.x) + (draw_joints.data[_600][3] * _974.y)) + (draw_joints.data[_626][3] * _974.z)) + (draw_joints.data[_652][3] * _974.w)));
+        int4 _676 = int4(_1130);
+        int _680 = _676.x;
+        int _694 = _676.y;
+        int _720 = _676.z;
+        int _746 = _676.w;
+        float4x4 _771 = float4x4((((draw_joints.data[_680][0] * _1131.x) + (draw_joints.data[_694][0] * _1131.y)) + (draw_joints.data[_720][0] * _1131.z)) + (draw_joints.data[_746][0] * _1131.w), (((draw_joints.data[_680][1] * _1131.x) + (draw_joints.data[_694][1] * _1131.y)) + (draw_joints.data[_720][1] * _1131.z)) + (draw_joints.data[_746][1] * _1131.w), (((draw_joints.data[_680][2] * _1131.x) + (draw_joints.data[_694][2] * _1131.y)) + (draw_joints.data[_720][2] * _1131.z)) + (draw_joints.data[_746][2] * _1131.w), (((draw_joints.data[_680][3] * _1131.x) + (draw_joints.data[_694][3] * _1131.y)) + (draw_joints.data[_720][3] * _1131.z)) + (draw_joints.data[_746][3] * _1131.w));
+        _651 = mul(draw_models.data[_41], _771);
+        _652 = _771;
     }
     else
     {
-        _559 = draw_models.data[_39];
+        _651 = draw_models.data[_41];
+        _652 = float4x4(float4(1.0f, 0.0f, 0.0f, 0.0f), float4(0.0f, 1.0f, 0.0f, 0.0f), float4(0.0f, 0.0f, 1.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 1.0f));
     }
-    float3 _924 = mul(_559, float4(input_position, 1.0f)).xyz;
-    float3 _687 = float4(_559[0].x, _559[1].x, _559[2].x, _1004).xyz;
-    float3 _690 = float4(_559[0].y, _559[1].y, _559[2].y, _1004).xyz;
-    float3 _693 = float4(_559[0].z, _559[1].z, _559[2].z, _1004).xyz;
-    float3 _694 = cross(_690, _693);
-    float3 _560;
+    float3 _1066 = mul(_651, _664).xyz;
+    float3 _781 = float4(_651[0].x, _651[1].x, _651[2].x, _1163).xyz;
+    float3 _784 = float4(_651[0].y, _651[1].y, _651[2].y, _1163).xyz;
+    float3 _787 = float4(_651[0].z, _651[1].z, _651[2].z, _1163).xyz;
+    float3 _788 = cross(_784, _787);
+    float3 _653;
     if (draw_attributes.y > 0.0f)
     {
-        float _703 = dot(_687, _694);
-        float _911;
-        if (_703 > 0.0f)
+        float _797 = dot(_781, _788);
+        float _1053;
+        if (_797 > 0.0f)
         {
-            _911 = 1.0f;
+            _1053 = 1.0f;
         }
         else
         {
-            if (_703 < 0.0f)
+            if (_797 < 0.0f)
             {
-                _911 = -1.0f;
+                _1053 = -1.0f;
             }
             else
             {
-                _911 = 0.0f;
+                _1053 = 0.0f;
             }
         }
-        _560 = mul(transpose(float3x3(_694, cross(_693, _687), cross(_687, _690))), _972) * _911;
+        _653 = mul(transpose(float3x3(_788, cross(_787, _781), cross(_781, _784))), _1129) * _1053;
     }
     else
     {
-        _560 = 0.0f.xxx;
+        _653 = 0.0f.xxx;
     }
-    float3 _925 = _560;
-    float2 _561;
+    float3 _1067 = _653;
+    float4 _1074;
+    if (draw_probeGrid.w > 0.5f)
+    {
+        _1074 = float4(mul(_651, float4(_1136.xyz, 0.0f)).xyz, _1136.w);
+    }
+    else
+    {
+        _1074 = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+    float2 _654;
     if (draw_attributes.x > 0.0f)
     {
-        _561 = _971;
+        _654 = _1128;
     }
     else
     {
-        _561 = 0.0f.xx;
+        _654 = 0.0f.xx;
     }
-    float2 _926 = _561;
+    float2 _1068 = _654;
     if (draw_attributes.x > 1.5f)
     {
-        _561 = _976;
+        _654 = _1133;
     }
     else
     {
-        _561 = _926;
+        _654 = _1068;
     }
-    float2 _929 = _561;
+    float2 _1071 = _654;
     if (draw_attributes.x > 2.5f)
     {
-        _561 = _977;
+        _654 = _1134;
     }
     else
     {
-        _561 = _926;
+        _654 = _1068;
     }
-    float2 _930 = _561;
+    float2 _1072 = _654;
     if (draw_attributes.x > 3.5f)
     {
-        _561 = _978;
+        _654 = _1135;
     }
     else
     {
-        _561 = _926;
+        _654 = _1068;
     }
-    float2 _931 = _561;
-    float4 _562;
+    float2 _1073 = _654;
+    float4 _655;
     if (draw_options.x > 0.0f)
     {
-        _562 = _975;
+        _655 = _1132;
     }
     else
     {
-        _562 = 1.0f.xxxx;
+        _655 = 1.0f.xxxx;
     }
-    float4 _927 = _562;
-    float3 _928 = input_position;
-    float4 _563 = mul(draw_viewProjection, float4(_924, 1.0f));
-    bool _564;
+    float4 _1069 = _655;
+    float3 _1070 = input_position;
+    float4 _883 = mul(draw_viewProjection, float4(_1066, 1.0f));
+    float4 _656 = _883;
+    float4 _1075 = _883;
+    float4 _1076;
+    if (draw_shadow.z == 3.0f)
+    {
+        float4x4 _657;
+        if (draw_attributes.w > 0.0f)
+        {
+            _657 = mul(draw_previousModel, _652);
+        }
+        else
+        {
+            _657 = draw_previousModel;
+        }
+        _1076 = mul(draw_previousViewProjection, float4(mul(_657, _664).xyz, 1.0f));
+    }
+    else
+    {
+        _1076 = _656;
+    }
+    bool _658;
     if (draw_outline.x > 0.0f)
     {
-        _564 = draw_attributes.y > 0.0f;
+        _658 = draw_attributes.y > 0.0f;
     }
     else
     {
-        _564 = false;
+        _658 = false;
     }
-    if (_564)
+    if (_658)
     {
-        _564 = _563.w > 0.0f;
+        _658 = _656.w > 0.0f;
     }
     else
     {
-        _564 = false;
+        _658 = false;
     }
-    if (_564)
+    if (_658)
     {
-        float4 _794 = mul(draw_viewProjection, float4(_925, 0.0f));
-        float2 _806 = ((_794.xy * _563.w) - (_563.xy * _794.w)) / draw_outline.yz;
-        float _807 = length(_806);
-        if (_807 > 9.9999999600419720025001879548654e-13f)
+        float4 _936 = mul(draw_viewProjection, float4(_1067, 0.0f));
+        float2 _948 = ((_936.xy * _656.w) - (_656.xy * _936.w)) / draw_outline.yz;
+        float _949 = length(_948);
+        if (_949 > 9.9999999600419720025001879548654e-13f)
         {
-            float _565;
+            float _659;
             if (draw_outline.w > 0.0f)
             {
-                _565 = min(_563.w, draw_outline.w);
+                _659 = min(_656.w, draw_outline.w);
             }
             else
             {
-                _565 = _563.w;
+                _659 = _656.w;
             }
-            float2 _839 = _563.xy + (((((_806 / _807.xx) * draw_outline.x) * length(_972)) * draw_outline.yz) * _565);
-            float4 _1000 = _563;
-            _1000.x = _839.x;
-            _1000.y = _839.y;
-            _563 = _1000;
+            float2 _981 = _656.xy + (((((_948 / _949.xx) * draw_outline.x) * length(_1129)) * draw_outline.yz) * _659);
+            float4 _1159 = _656;
+            _1159.x = _981.x;
+            _1159.y = _981.y;
+            _656 = _1159;
         }
     }
-    gl_Position = _563;
-    entryPointParam_mesh3dVertex_worldPosition = _924;
-    entryPointParam_mesh3dVertex_worldNormal = _925;
-    entryPointParam_mesh3dVertex_texcoord = _926;
-    entryPointParam_mesh3dVertex_vertexColor = _927;
-    entryPointParam_mesh3dVertex_objectPosition = _928;
-    entryPointParam_mesh3dVertex_texcoord1 = _929;
-    entryPointParam_mesh3dVertex_texcoord2 = _930;
-    entryPointParam_mesh3dVertex_texcoord3 = _931;
+    gl_Position = _656;
+    entryPointParam_mesh3dVertex_worldPosition = _1066;
+    entryPointParam_mesh3dVertex_worldNormal = _1067;
+    entryPointParam_mesh3dVertex_texcoord = _1068;
+    entryPointParam_mesh3dVertex_vertexColor = _1069;
+    entryPointParam_mesh3dVertex_objectPosition = _1070;
+    entryPointParam_mesh3dVertex_texcoord1 = _1071;
+    entryPointParam_mesh3dVertex_texcoord2 = _1072;
+    entryPointParam_mesh3dVertex_texcoord3 = _1073;
+    entryPointParam_mesh3dVertex_worldTangent = _1074;
+    entryPointParam_mesh3dVertex_currClip = _1075;
+    entryPointParam_mesh3dVertex_prevClip = _1076;
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
@@ -287,6 +339,7 @@ SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
     input_uv1 = stage_input.input_uv1;
     input_uv2 = stage_input.input_uv2;
     input_uv3 = stage_input.input_uv3;
+    input_tangent = stage_input.input_tangent;
     vert_main();
     SPIRV_Cross_Output stage_output;
     stage_output.gl_Position = gl_Position;
@@ -298,5 +351,8 @@ SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
     stage_output.entryPointParam_mesh3dVertex_texcoord1 = entryPointParam_mesh3dVertex_texcoord1;
     stage_output.entryPointParam_mesh3dVertex_texcoord2 = entryPointParam_mesh3dVertex_texcoord2;
     stage_output.entryPointParam_mesh3dVertex_texcoord3 = entryPointParam_mesh3dVertex_texcoord3;
+    stage_output.entryPointParam_mesh3dVertex_worldTangent = entryPointParam_mesh3dVertex_worldTangent;
+    stage_output.entryPointParam_mesh3dVertex_currClip = entryPointParam_mesh3dVertex_currClip;
+    stage_output.entryPointParam_mesh3dVertex_prevClip = entryPointParam_mesh3dVertex_prevClip;
     return stage_output;
 }

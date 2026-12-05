@@ -25,12 +25,15 @@ cbuffer SSRParams_std140 : register(b4, space0)
     float ssr_roughnessCutoff : packoffset(c9.w);
     float ssr_intensity : packoffset(c10);
     float ssr_edgeFade : packoffset(c10.y);
+    float ssr_useAux : packoffset(c10.z);
 };
 
 Texture2D<float4> image : register(t0, space0);
 SamplerState _image_sampler : register(s0, space0);
 Texture2D<float4> maskImage : register(t1, space0);
 SamplerState _maskImage_sampler : register(s1, space0);
+Texture2D<float4> auxImage : register(t5, space0);
+SamplerState _auxImage_sampler : register(s5, space0);
 
 static float2 input_texcoord;
 static float2 input_maskcoord;
@@ -62,568 +65,605 @@ uint2 spvTextureSize(Texture2D<float4> Tex, uint Level, out uint Param)
 
 void frag_main()
 {
-    float2 _964;
+    float2 _1040;
     if (draw_sources.x != 0.0f)
     {
-        _964 = float2(input_texcoord.x, 1.0f - input_texcoord.y);
+        _1040 = float2(input_texcoord.x, 1.0f - input_texcoord.y);
     }
     else
     {
-        _964 = input_texcoord;
+        _1040 = input_texcoord;
     }
-    float4 _988 = image.Sample(_image_sampler, _964);
+    float4 _1064 = image.Sample(_image_sampler, _1040);
     if (!(draw_flags.y != 0.0f))
     {
-        float4 _993 = _988;
-        float3 _997 = _993.xyz * _993.w;
-        float4 _1970 = _993;
-        _1970.x = _997.x;
-        _1970.y = _997.y;
-        _1970.z = _997.z;
-        _988 = _1970;
+        float4 _1069 = _1064;
+        float3 _1073 = _1069.xyz * _1069.w;
+        float4 _2099 = _1069;
+        _2099.x = _1073.x;
+        _2099.y = _1073.y;
+        _2099.z = _1073.z;
+        _1064 = _2099;
     }
-    float4 _1007;
+    float4 _1083;
     do
     {
-        bool _1008;
+        bool _1084;
         if (ssr_intensity <= 0.0f)
         {
-            _1008 = true;
+            _1084 = true;
         }
         else
         {
-            _1008 = _988.w <= 0.0f;
+            _1084 = _1064.w <= 0.0f;
         }
-        if (_1008)
+        if (_1084)
         {
-            _1007 = _988;
+            _1083 = _1064;
             break;
         }
-        uint _1234_dummy_parameter;
-        int2 _1033 = int2(uint2(spvTextureSize(maskImage, uint(0), _1234_dummy_parameter)));
-        float2 _1258;
+        uint _1345_dummy_parameter;
+        int2 _1111 = int2(uint2(spvTextureSize(maskImage, uint(0), _1345_dummy_parameter)));
+        float2 _1369;
         if (draw_sources.y != 0.0f)
         {
-            _1258 = float2(input_texcoord.x, 1.0f - input_texcoord.y);
+            _1369 = float2(input_texcoord.x, 1.0f - input_texcoord.y);
         }
         else
         {
-            _1258 = input_texcoord;
+            _1369 = input_texcoord;
         }
-        float _1257 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1258 * float2(_1033))), int2(0, 0), _1033 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
-        if (_1257 >= 0.99989998340606689453125f)
+        float _1368 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1369 * float2(_1111))), int2(0, 0), _1111 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
+        if (_1368 >= 0.99989998340606689453125f)
         {
-            _1007 = _988;
+            _1083 = _1064;
             break;
         }
-        float4x4 _1277 = transpose(float4x4(ssr_viewProjection.data[0], ssr_viewProjection.data[1], ssr_viewProjection.data[2], ssr_viewProjection.data[3]));
-        float4x4 _1281 = transpose(float4x4(ssr_inverseViewProjection.data[0], ssr_inverseViewProjection.data[1], ssr_inverseViewProjection.data[2], ssr_inverseViewProjection.data[3]));
-        float4 _1293 = mul(_1281, float4(float2((input_texcoord.x * 2.0f) - 1.0f, 1.0f - (input_texcoord.y * 2.0f)), _1257, 1.0f));
-        float _1295 = _1293.w;
-        float _1282;
-        if (_1295 < 0.0f)
+        float4x4 _1388 = transpose(float4x4(ssr_viewProjection.data[0], ssr_viewProjection.data[1], ssr_viewProjection.data[2], ssr_viewProjection.data[3]));
+        float4x4 _1392 = transpose(float4x4(ssr_inverseViewProjection.data[0], ssr_inverseViewProjection.data[1], ssr_inverseViewProjection.data[2], ssr_inverseViewProjection.data[3]));
+        float4 _1404 = mul(_1392, float4(float2((input_texcoord.x * 2.0f) - 1.0f, 1.0f - (input_texcoord.y * 2.0f)), _1368, 1.0f));
+        float _1406 = _1404.w;
+        float _1393;
+        if (_1406 < 0.0f)
         {
-            _1282 = -1.0f;
+            _1393 = -1.0f;
         }
         else
         {
-            _1282 = 1.0f;
+            _1393 = 1.0f;
         }
-        float3 _1305 = (_1293.xyz / max(abs(_1295), 9.9999999747524270787835121154785e-07f).xxx) * _1282;
-        float3 _1307;
+        float3 _1416 = (_1404.xyz / max(abs(_1406), 9.9999999747524270787835121154785e-07f).xxx) * _1393;
+        float3 _1418;
         do
         {
-            float2 _1316 = 1.0f.xx / float2(_1033);
-            float2 _1318 = float2(_1316.x, 0.0f);
-            float2 _1319 = input_texcoord - _1318;
-            float2 _1392;
+            float2 _1427 = 1.0f.xx / float2(_1111);
+            float2 _1429 = float2(_1427.x, 0.0f);
+            float2 _1430 = input_texcoord - _1429;
+            float2 _1503;
             if (draw_sources.y != 0.0f)
             {
-                _1392 = float2(_1319.x, 1.0f - _1319.y);
+                _1503 = float2(_1430.x, 1.0f - _1430.y);
             }
             else
             {
-                _1392 = _1319;
+                _1503 = _1430;
             }
-            float _1391 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1392 * float2(_1033))), int2(0, 0), _1033 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
-            float2 _1321 = input_texcoord + _1318;
-            float2 _1425;
+            float _1502 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1503 * float2(_1111))), int2(0, 0), _1111 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
+            float2 _1432 = input_texcoord + _1429;
+            float2 _1536;
             if (draw_sources.y != 0.0f)
             {
-                _1425 = float2(_1321.x, 1.0f - _1321.y);
+                _1536 = float2(_1432.x, 1.0f - _1432.y);
             }
             else
             {
-                _1425 = _1321;
+                _1536 = _1432;
             }
-            float _1424 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1425 * float2(_1033))), int2(0, 0), _1033 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
-            float2 _1324 = float2(0.0f, _1316.y);
-            float2 _1325 = input_texcoord - _1324;
-            float2 _1458;
+            float _1535 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1536 * float2(_1111))), int2(0, 0), _1111 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
+            float2 _1435 = float2(0.0f, _1427.y);
+            float2 _1436 = input_texcoord - _1435;
+            float2 _1569;
             if (draw_sources.y != 0.0f)
             {
-                _1458 = float2(_1325.x, 1.0f - _1325.y);
+                _1569 = float2(_1436.x, 1.0f - _1436.y);
             }
             else
             {
-                _1458 = _1325;
+                _1569 = _1436;
             }
-            float _1457 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1458 * float2(_1033))), int2(0, 0), _1033 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
-            float2 _1327 = input_texcoord + _1324;
-            float2 _1491;
+            float _1568 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1569 * float2(_1111))), int2(0, 0), _1111 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
+            float2 _1438 = input_texcoord + _1435;
+            float2 _1602;
             if (draw_sources.y != 0.0f)
             {
-                _1491 = float2(_1327.x, 1.0f - _1327.y);
+                _1602 = float2(_1438.x, 1.0f - _1438.y);
             }
             else
             {
-                _1491 = _1327;
+                _1602 = _1438;
             }
-            float _1490 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1491 * float2(_1033))), int2(0, 0), _1033 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
-            float4 _1517 = mul(_1281, float4(float2((_1319.x * 2.0f) - 1.0f, 1.0f - (_1319.y * 2.0f)), _1391, 1.0f));
-            float _1519 = _1517.w;
-            float _1506;
-            if (_1519 < 0.0f)
+            float _1601 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1602 * float2(_1111))), int2(0, 0), _1111 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
+            float4 _1628 = mul(_1392, float4(float2((_1430.x * 2.0f) - 1.0f, 1.0f - (_1430.y * 2.0f)), _1502, 1.0f));
+            float _1630 = _1628.w;
+            float _1617;
+            if (_1630 < 0.0f)
             {
-                _1506 = -1.0f;
-            }
-            else
-            {
-                _1506 = 1.0f;
-            }
-            float4 _1541 = mul(_1281, float4(float2((_1321.x * 2.0f) - 1.0f, 1.0f - (_1321.y * 2.0f)), _1424, 1.0f));
-            float _1543 = _1541.w;
-            float _1530;
-            if (_1543 < 0.0f)
-            {
-                _1530 = -1.0f;
+                _1617 = -1.0f;
             }
             else
             {
-                _1530 = 1.0f;
+                _1617 = 1.0f;
             }
-            float4 _1565 = mul(_1281, float4(float2((_1325.x * 2.0f) - 1.0f, 1.0f - (_1325.y * 2.0f)), _1457, 1.0f));
-            float _1567 = _1565.w;
-            float _1554;
-            if (_1567 < 0.0f)
+            float4 _1652 = mul(_1392, float4(float2((_1432.x * 2.0f) - 1.0f, 1.0f - (_1432.y * 2.0f)), _1535, 1.0f));
+            float _1654 = _1652.w;
+            float _1641;
+            if (_1654 < 0.0f)
             {
-                _1554 = -1.0f;
-            }
-            else
-            {
-                _1554 = 1.0f;
-            }
-            float4 _1589 = mul(_1281, float4(float2((_1327.x * 2.0f) - 1.0f, 1.0f - (_1327.y * 2.0f)), _1490, 1.0f));
-            float _1591 = _1589.w;
-            float _1578;
-            if (_1591 < 0.0f)
-            {
-                _1578 = -1.0f;
+                _1641 = -1.0f;
             }
             else
             {
-                _1578 = 1.0f;
+                _1641 = 1.0f;
             }
-            float3 _1308;
-            if (abs(_1424 - _1257) < abs(_1391 - _1257))
+            float4 _1676 = mul(_1392, float4(float2((_1436.x * 2.0f) - 1.0f, 1.0f - (_1436.y * 2.0f)), _1568, 1.0f));
+            float _1678 = _1676.w;
+            float _1665;
+            if (_1678 < 0.0f)
             {
-                _1308 = ((_1541.xyz / max(abs(_1543), 9.9999999747524270787835121154785e-07f).xxx) * _1530) - _1305;
-            }
-            else
-            {
-                _1308 = _1305 - ((_1517.xyz / max(abs(_1519), 9.9999999747524270787835121154785e-07f).xxx) * _1506);
-            }
-            float3 _1309;
-            if (abs(_1490 - _1257) < abs(_1457 - _1257))
-            {
-                _1309 = ((_1589.xyz / max(abs(_1591), 9.9999999747524270787835121154785e-07f).xxx) * _1578) - _1305;
+                _1665 = -1.0f;
             }
             else
             {
-                _1309 = _1305 - ((_1565.xyz / max(abs(_1567), 9.9999999747524270787835121154785e-07f).xxx) * _1554);
+                _1665 = 1.0f;
             }
-            float3 _1355 = cross(_1309, _1308);
-            float _1356 = dot(_1355, _1355);
-            if (_1356 <= 9.9999999600419720025001879548654e-13f)
+            float4 _1700 = mul(_1392, float4(float2((_1438.x * 2.0f) - 1.0f, 1.0f - (_1438.y * 2.0f)), _1601, 1.0f));
+            float _1702 = _1700.w;
+            float _1689;
+            if (_1702 < 0.0f)
             {
-                _1307 = normalize(ssr_eye - _1305);
+                _1689 = -1.0f;
+            }
+            else
+            {
+                _1689 = 1.0f;
+            }
+            float3 _1419;
+            if (abs(_1535 - _1368) < abs(_1502 - _1368))
+            {
+                _1419 = ((_1652.xyz / max(abs(_1654), 9.9999999747524270787835121154785e-07f).xxx) * _1641) - _1416;
+            }
+            else
+            {
+                _1419 = _1416 - ((_1628.xyz / max(abs(_1630), 9.9999999747524270787835121154785e-07f).xxx) * _1617);
+            }
+            float3 _1420;
+            if (abs(_1601 - _1368) < abs(_1568 - _1368))
+            {
+                _1420 = ((_1700.xyz / max(abs(_1702), 9.9999999747524270787835121154785e-07f).xxx) * _1689) - _1416;
+            }
+            else
+            {
+                _1420 = _1416 - ((_1676.xyz / max(abs(_1678), 9.9999999747524270787835121154785e-07f).xxx) * _1665);
+            }
+            float3 _1466 = cross(_1420, _1419);
+            float _1467 = dot(_1466, _1466);
+            if (_1467 <= 9.9999999600419720025001879548654e-13f)
+            {
+                _1418 = normalize(ssr_eye - _1416);
                 break;
             }
-            float3 _1363 = _1355 * rsqrt(_1356);
-            float3 _1310;
-            if (dot(_1363, ssr_eye - _1305) < 0.0f)
+            float3 _1474 = _1466 * rsqrt(_1467);
+            float3 _1421;
+            if (dot(_1474, ssr_eye - _1416) < 0.0f)
             {
-                _1310 = -_1363;
+                _1421 = -_1474;
             }
             else
             {
-                _1310 = _1363;
+                _1421 = _1474;
             }
-            _1307 = _1310;
+            _1418 = _1421;
             break;
         } while(false);
-        float3 _1065 = normalize(_1305 - ssr_eye);
-        float3 _1066 = reflect(_1065, _1307);
-        int _1071 = clamp(int(ssr_maxSteps + 0.5f), 1, 64);
-        float _1078 = min(ssr_stepSize, ssr_maxDistance / float(_1071));
-        float3 _1087 = _1305 + (_1307 * max(_1078 * 0.25f, 0.0199999995529651641845703125f));
-        int _1009 = 1;
-        float2 _1010;
-        float _1011;
-        bool _1012;
-        bool _1013;
-        bool _1014;
-        bool _1015;
-        bool _1016;
-        float2 _1620;
+        float3 _1085;
+        float _1086;
+        if (ssr_useAux > 0.5f)
+        {
+            float2 _1713;
+            if (draw_target.z != 0.0f)
+            {
+                _1713 = float2(input_texcoord.x, 1.0f - input_texcoord.y);
+            }
+            else
+            {
+                _1713 = input_texcoord;
+            }
+            float4 _1729 = auxImage.Sample(_auxImage_sampler, _1713);
+            float _1148 = clamp(_1729.w, 0.0f, 1.0f);
+            float _1151 = max(ssr_roughnessCutoff, 9.9999997473787516355514526367188e-05f);
+            if (_1148 >= _1151)
+            {
+                _1083 = _1064;
+                break;
+            }
+            float3 _1161 = (_1729.xyz * 2.0f) - 1.0f.xxx;
+            if (dot(_1161, _1161) > 9.9999999747524270787835121154785e-07f)
+            {
+                _1085 = normalize(_1161);
+            }
+            else
+            {
+                _1085 = _1418;
+            }
+            _1086 = clamp(1.0f - (_1148 / _1151), 0.0f, 1.0f);
+        }
+        else
+        {
+            _1085 = _1418;
+            _1086 = 1.0f;
+        }
+        float3 _1171 = normalize(_1416 - ssr_eye);
+        float3 _1173 = reflect(_1171, _1085);
+        int _1178 = clamp(int(ssr_maxSteps + 0.5f), 1, 64);
+        float _1185 = min(ssr_stepSize, ssr_maxDistance / float(_1178));
+        float3 _1195 = _1416 + (_1085 * max(_1185 * 0.25f, 0.0199999995529651641845703125f));
+        int _1087 = 1;
+        float _1088;
+        float2 _1089;
+        bool _1090;
+        bool _1091;
+        bool _1092;
+        bool _1093;
+        bool _1094;
+        float2 _1749;
         for (;;)
         {
-            bool _1090_ladder_break = false;
+            bool _1198_ladder_break = false;
             do
             {
-                if (!(_1009 <= 64))
+                if (!(_1087 <= 64))
                 {
-                    _1008 = false;
-                    _1010 = 0.0f.xx;
-                    _1011 = 0.0f;
-                    _1090_ladder_break = true;
+                    _1084 = false;
+                    _1089 = 0.0f.xx;
+                    _1088 = 0.0f;
+                    _1198_ladder_break = true;
                     break;
                 }
-                if (_1009 > _1071)
+                if (_1087 > _1178)
                 {
-                    _1008 = false;
-                    _1010 = 0.0f.xx;
-                    _1011 = 0.0f;
-                    _1090_ladder_break = true;
+                    _1084 = false;
+                    _1089 = 0.0f.xx;
+                    _1088 = 0.0f;
+                    _1198_ladder_break = true;
                     break;
                 }
-                float _1101 = float(_1009) * _1078;
-                if (_1101 > ssr_maxDistance)
+                float _1209 = float(_1087) * _1185;
+                if (_1209 > ssr_maxDistance)
                 {
-                    _1008 = false;
-                    _1010 = 0.0f.xx;
-                    _1011 = 0.0f;
-                    _1090_ladder_break = true;
+                    _1084 = false;
+                    _1089 = 0.0f.xx;
+                    _1088 = 0.0f;
+                    _1198_ladder_break = true;
                     break;
                 }
-                float4 _1108 = mul(_1277, float4(_1087 + (_1066 * _1101), 1.0f));
-                float _1109 = _1108.w;
-                if (_1109 <= 9.9999997473787516355514526367188e-06f)
+                float4 _1216 = mul(_1388, float4(_1195 + (_1173 * _1209), 1.0f));
+                float _1217 = _1216.w;
+                if (_1217 <= 9.9999997473787516355514526367188e-06f)
                 {
-                    _1008 = false;
-                    _1010 = 0.0f.xx;
-                    _1011 = 0.0f;
-                    _1090_ladder_break = true;
+                    _1084 = false;
+                    _1089 = 0.0f.xx;
+                    _1088 = 0.0f;
+                    _1198_ladder_break = true;
                     break;
                 }
-                float3 _1115 = _1108.xyz / _1109.xxx;
-                float _1118 = (_1115.x * 0.5f) + 0.5f;
-                float _1120 = _1115.y * 0.5f;
-                float _1121 = 0.5f - _1120;
-                float2 _1122 = float2(_1118, _1121);
-                if (_1118 < 0.0f)
+                float3 _1223 = _1216.xyz / _1217.xxx;
+                float _1226 = (_1223.x * 0.5f) + 0.5f;
+                float _1228 = _1223.y * 0.5f;
+                float _1229 = 0.5f - _1228;
+                float2 _1230 = float2(_1226, _1229);
+                if (_1226 < 0.0f)
                 {
-                    _1008 = true;
+                    _1084 = true;
                 }
                 else
                 {
-                    _1008 = _1118 > 1.0f;
+                    _1084 = _1226 > 1.0f;
                 }
-                if (_1008)
+                if (_1084)
                 {
-                    _1012 = true;
-                }
-                else
-                {
-                    _1012 = _1121 < 0.0f;
-                }
-                if (_1012)
-                {
-                    _1013 = true;
+                    _1090 = true;
                 }
                 else
                 {
-                    _1013 = _1121 > 1.0f;
+                    _1090 = _1229 < 0.0f;
                 }
-                if (_1013)
+                if (_1090)
                 {
-                    _1014 = true;
-                }
-                else
-                {
-                    _1014 = _1115.z < 0.0f;
-                }
-                if (_1014)
-                {
-                    _1015 = true;
+                    _1091 = true;
                 }
                 else
                 {
-                    _1015 = _1115.z > 1.0f;
+                    _1091 = _1229 > 1.0f;
                 }
-                if (_1015)
+                if (_1091)
                 {
-                    _1008 = false;
-                    _1010 = 0.0f.xx;
-                    _1011 = 0.0f;
-                    _1090_ladder_break = true;
+                    _1092 = true;
+                }
+                else
+                {
+                    _1092 = _1223.z < 0.0f;
+                }
+                if (_1092)
+                {
+                    _1093 = true;
+                }
+                else
+                {
+                    _1093 = _1223.z > 1.0f;
+                }
+                if (_1093)
+                {
+                    _1084 = false;
+                    _1089 = 0.0f.xx;
+                    _1088 = 0.0f;
+                    _1198_ladder_break = true;
                     break;
                 }
                 if (draw_sources.y != 0.0f)
                 {
-                    _1620 = float2(_1118, _1120 + 0.5f);
+                    _1749 = float2(_1226, _1228 + 0.5f);
                 }
                 else
                 {
-                    _1620 = _1122;
+                    _1749 = _1230;
                 }
-                float _1619 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1620 * float2(_1033))), int2(0, 0), _1033 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
-                if (_1619 >= 0.99989998340606689453125f)
+                float _1748 = dot(maskImage.Load(int3(int3(clamp(int2(floor(_1749 * float2(_1111))), int2(0, 0), _1111 - int2(1, 1)), 0).xy, 0)).xyz, float3(1.0f, 0.0039215688593685626983642578125f, 1.5378700481960549950599670410156e-05f));
+                if (_1748 >= 0.99989998340606689453125f)
                 {
                     break;
                 }
-                float _1158 = _1115.z - _1619;
-                if (_1158 >= 0.0f)
+                float _1266 = _1223.z - _1748;
+                if (_1266 >= 0.0f)
                 {
-                    _1016 = _1158 <= ssr_thickness;
+                    _1094 = _1266 <= ssr_thickness;
                 }
                 else
                 {
-                    _1016 = false;
+                    _1094 = false;
                 }
-                if (_1016)
+                if (_1094)
                 {
-                    _1008 = true;
-                    _1010 = _1122;
-                    _1011 = _1101;
-                    _1090_ladder_break = true;
+                    _1084 = true;
+                    _1089 = _1230;
+                    _1088 = _1209;
+                    _1198_ladder_break = true;
                     break;
                 }
                 break;
             } while(false);
-            if (_1090_ladder_break)
+            if (_1198_ladder_break)
             {
                 break;
             }
-            _1009++;
+            _1087++;
             continue;
         }
-        if (!_1008)
+        if (!_1084)
         {
-            _1007 = _988;
+            _1083 = _1064;
             break;
         }
-        float2 _1635;
+        float2 _1764;
         if (draw_sources.x != 0.0f)
         {
-            _1635 = float2(_1010.x, 1.0f - _1010.y);
+            _1764 = float2(_1089.x, 1.0f - _1089.y);
         }
         else
         {
-            _1635 = _1010;
+            _1764 = _1089;
         }
-        float4 _1659 = image.Sample(_image_sampler, _1635);
+        float4 _1788 = image.Sample(_image_sampler, _1764);
         if (!(draw_flags.y != 0.0f))
         {
-            float4 _1664 = _1659;
-            float3 _1668 = _1664.xyz * _1664.w;
-            float4 _1976 = _1664;
-            _1976.x = _1668.x;
-            _1976.y = _1668.y;
-            _1976.z = _1668.z;
-            _1659 = _1976;
+            float4 _1793 = _1788;
+            float3 _1797 = _1793.xyz * _1793.w;
+            float4 _2105 = _1793;
+            _2105.x = _1797.x;
+            _2105.y = _1797.y;
+            _2105.z = _1797.z;
+            _1788 = _2105;
         }
-        float3 _1017;
-        if (_1659.w > 0.0f)
+        float3 _1095;
+        if (_1788.w > 0.0f)
         {
-            _1017 = _1659.xyz / _1659.w.xxx;
+            _1095 = _1788.xyz / _1788.w.xxx;
         }
         else
         {
-            _1017 = 0.0f.xxx;
+            _1095 = 0.0f.xxx;
         }
-        _1007 = float4(lerp(_988.xyz / _988.w.xxx, _1017, clamp(((clamp(min(min(_1010.x, 1.0f - _1010.x), min(_1010.y, 1.0f - _1010.y)) / max(ssr_edgeFade, 9.9999997473787516355514526367188e-05f), 0.0f, 1.0f) * clamp(1.0f - (_1011 / ssr_maxDistance), 0.0f, 1.0f)) * (0.039999999105930328369140625f + (0.959999978542327880859375f * pow(1.0f - clamp(dot(_1307, -_1065), 0.0f, 1.0f), 4.0f)))) * ssr_intensity, 0.0f, 1.0f).xxx) * _988.w, _988.w);
+        _1083 = float4(lerp(_1064.xyz / _1064.w.xxx, _1095, clamp((((clamp(min(min(_1089.x, 1.0f - _1089.x), min(_1089.y, 1.0f - _1089.y)) / max(ssr_edgeFade, 9.9999997473787516355514526367188e-05f), 0.0f, 1.0f) * clamp(1.0f - (_1088 / ssr_maxDistance), 0.0f, 1.0f)) * (0.039999999105930328369140625f + (0.959999978542327880859375f * pow(1.0f - clamp(dot(_1085, -_1171), 0.0f, 1.0f), 4.0f)))) * _1086) * ssr_intensity, 0.0f, 1.0f).xxx) * _1064.w, _1064.w);
         break;
     } while(false);
-    float2 _1961 = input_maskcoord;
-    float4 _1962 = input_lightColor;
-    float3 _1963 = input_darkColor;
-    float4 _1677 = _1007;
-    float _1678;
+    float2 _2090 = input_maskcoord;
+    float4 _2091 = input_lightColor;
+    float3 _2092 = input_darkColor;
+    float4 _1806 = _1083;
+    float _1807;
     if (draw_flags.z != 0.0f)
     {
-        float2 _1827;
+        float2 _1956;
         if (draw_sources.y != 0.0f)
         {
-            _1827 = float2(_1961.x, 1.0f - _1961.y);
+            _1956 = float2(_2090.x, 1.0f - _2090.y);
         }
         else
         {
-            _1827 = _1961;
+            _1956 = _2090;
         }
-        float4 _1848 = maskImage.Sample(_maskImage_sampler, _1827);
+        float4 _1977 = maskImage.Sample(_maskImage_sampler, _1956);
         if (!(draw_flags.w != 0.0f))
         {
-            float4 _1853 = _1848;
-            float3 _1857 = _1853.xyz * _1853.w;
-            float4 _1982 = _1853;
-            _1982.x = _1857.x;
-            _1982.y = _1857.y;
-            _1982.z = _1857.z;
-            _1848 = _1982;
+            float4 _1982 = _1977;
+            float3 _1986 = _1982.xyz * _1982.w;
+            float4 _2111 = _1982;
+            _2111.x = _1986.x;
+            _2111.y = _1986.y;
+            _2111.z = _1986.z;
+            _1977 = _2111;
         }
-        bool _1761;
+        bool _1890;
         if (draw_flags.z == 2.0f)
         {
-            _1761 = true;
+            _1890 = true;
         }
         else
         {
-            _1761 = draw_flags.z == 4.0f;
+            _1890 = draw_flags.z == 4.0f;
         }
-        float _1762;
-        if (_1761)
+        float _1891;
+        if (_1890)
         {
-            _1762 = dot(_1848.xyz, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f));
+            _1891 = dot(_1977.xyz, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f));
         }
         else
         {
-            _1762 = _1848.w;
+            _1891 = _1977.w;
         }
         if (draw_flags.z == 5.0f)
         {
-            _1761 = true;
+            _1890 = true;
         }
         else
         {
-            _1761 = draw_flags.z == 6.0f;
+            _1890 = draw_flags.z == 6.0f;
         }
-        if (_1761)
+        if (_1890)
         {
-            float3 _1763;
-            if (_1848.w > 0.0f)
+            float3 _1892;
+            if (_1977.w > 0.0f)
             {
-                _1763 = clamp(_1848.xyz / _1848.w.xxx, 0.0f.xxx, 1.0f.xxx);
+                _1892 = clamp(_1977.xyz / _1977.w.xxx, 0.0f.xxx, 1.0f.xxx);
             }
             else
             {
-                _1763 = 0.0f.xxx;
+                _1892 = 0.0f.xxx;
             }
-            float _1875;
-            if (_1763.x <= 0.003130800090730190277099609375f)
+            float _2004;
+            if (_1892.x <= 0.003130800090730190277099609375f)
             {
-                _1875 = 12.9200000762939453125f * _1763.x;
+                _2004 = 12.9200000762939453125f * _1892.x;
             }
             else
             {
-                _1875 = (1.05499994754791259765625f * pow(_1763.x, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
+                _2004 = (1.05499994754791259765625f * pow(_1892.x, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
             }
-            float _1887;
-            if (_1763.y <= 0.003130800090730190277099609375f)
+            float _2016;
+            if (_1892.y <= 0.003130800090730190277099609375f)
             {
-                _1887 = 12.9200000762939453125f * _1763.y;
+                _2016 = 12.9200000762939453125f * _1892.y;
             }
             else
             {
-                _1887 = (1.05499994754791259765625f * pow(_1763.y, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
+                _2016 = (1.05499994754791259765625f * pow(_1892.y, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
             }
-            float _1899;
-            if (_1763.z <= 0.003130800090730190277099609375f)
+            float _2028;
+            if (_1892.z <= 0.003130800090730190277099609375f)
             {
-                _1899 = 12.9200000762939453125f * _1763.z;
+                _2028 = 12.9200000762939453125f * _1892.z;
             }
             else
             {
-                _1899 = (1.05499994754791259765625f * pow(_1763.z, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
+                _2028 = (1.05499994754791259765625f * pow(_1892.z, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
             }
-            _1762 = dot(float3(_1875, _1887, _1899), float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f)) * _1848.w;
+            _1891 = dot(float3(_2004, _2016, _2028), float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f)) * _1977.w;
         }
         if (draw_flags.z == 3.0f)
         {
-            _1761 = true;
+            _1890 = true;
         }
         else
         {
-            _1761 = draw_flags.z == 4.0f;
+            _1890 = draw_flags.z == 4.0f;
         }
-        if (_1761)
+        if (_1890)
         {
-            _1761 = true;
+            _1890 = true;
         }
         else
         {
-            _1761 = draw_flags.z == 6.0f;
+            _1890 = draw_flags.z == 6.0f;
         }
-        if (_1761)
+        if (_1890)
         {
-            _1762 = 1.0f - _1762;
+            _1891 = 1.0f - _1891;
         }
-        _1678 = _1762;
+        _1807 = _1891;
     }
     else
     {
-        _1678 = 1.0f;
+        _1807 = 1.0f;
     }
-    float4 _1693 = _1677;
-    float3 _1708 = (_1693.xyz * _1962.xyz) + ((_1693.w.xxx - _1693.xyz) * _1963);
-    float4 _1988 = _1693;
-    _1988.x = _1708.x;
-    _1988.y = _1708.y;
-    _1988.z = _1708.z;
-    float4 _1717 = _1988 * _1962.w;
-    _1677 = _1717;
-    float4 _1679 = (_1717 * _1678) * float4(draw_tint.xyz * draw_tint.w, draw_tint.w);
-    bool _1680;
+    float4 _1822 = _1806;
+    float3 _1837 = (_1822.xyz * _2091.xyz) + ((_1822.w.xxx - _1822.xyz) * _2092);
+    float4 _2117 = _1822;
+    _2117.x = _1837.x;
+    _2117.y = _1837.y;
+    _2117.z = _1837.z;
+    float4 _1846 = _2117 * _2091.w;
+    _1806 = _1846;
+    float4 _1808 = (_1846 * _1807) * float4(draw_tint.xyz * draw_tint.w, draw_tint.w);
+    bool _1809;
     if (draw_sources.w != 0.0f)
     {
-        _1680 = _1679.w > 0.0f;
+        _1809 = _1808.w > 0.0f;
     }
     else
     {
-        _1680 = false;
+        _1809 = false;
     }
-    if (_1680)
+    if (_1809)
     {
-        float3 _1748 = clamp(_1679.xyz / _1679.w.xxx, 0.0f.xxx, 1.0f.xxx);
-        float _1913 = _1748.x;
-        float _1920;
-        if (_1913 <= 0.003130800090730190277099609375f)
+        float3 _1877 = clamp(_1808.xyz / _1808.w.xxx, 0.0f.xxx, 1.0f.xxx);
+        float _2042 = _1877.x;
+        float _2049;
+        if (_2042 <= 0.003130800090730190277099609375f)
         {
-            _1920 = 12.9200000762939453125f * _1913;
+            _2049 = 12.9200000762939453125f * _2042;
         }
         else
         {
-            _1920 = (1.05499994754791259765625f * pow(_1913, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
+            _2049 = (1.05499994754791259765625f * pow(_2042, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
         }
-        float _1915 = _1748.y;
-        float _1932;
-        if (_1915 <= 0.003130800090730190277099609375f)
+        float _2044 = _1877.y;
+        float _2061;
+        if (_2044 <= 0.003130800090730190277099609375f)
         {
-            _1932 = 12.9200000762939453125f * _1915;
+            _2061 = 12.9200000762939453125f * _2044;
         }
         else
         {
-            _1932 = (1.05499994754791259765625f * pow(_1915, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
+            _2061 = (1.05499994754791259765625f * pow(_2044, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
         }
-        float _1917 = _1748.z;
-        float _1944;
-        if (_1917 <= 0.003130800090730190277099609375f)
+        float _2046 = _1877.z;
+        float _2073;
+        if (_2046 <= 0.003130800090730190277099609375f)
         {
-            _1944 = 12.9200000762939453125f * _1917;
+            _2073 = 12.9200000762939453125f * _2046;
         }
         else
         {
-            _1944 = (1.05499994754791259765625f * pow(_1917, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
+            _2073 = (1.05499994754791259765625f * pow(_2046, 0.4166666567325592041015625f)) - 0.054999999701976776123046875f;
         }
-        float4 _1750 = _1679;
-        float3 _1752 = float3(_1920, _1932, _1944) * _1750.w;
-        float4 _1994 = _1750;
-        _1994.x = _1752.x;
-        _1994.y = _1752.y;
-        _1994.z = _1752.z;
-        _1679 = _1994;
+        float4 _1879 = _1808;
+        float3 _1881 = float3(_2049, _2061, _2073) * _1879.w;
+        float4 _2123 = _1879;
+        _2123.x = _1881.x;
+        _2123.y = _1881.y;
+        _2123.z = _1881.z;
+        _1808 = _2123;
     }
-    entryPointParam_ssrFragment = _1679;
+    entryPointParam_ssrFragment = _1808;
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)

@@ -72,6 +72,30 @@ module Garnet::Graphics
     end
   end
 
+  # Serves in-memory precomputed `TextureData` (such as `RGBA16F` probe atlases
+  # or Forward+ light data) through the standard `TextureResource#layout` upload path.
+  class MemoryTextureDataDecoder < ImageDecoder
+    def initialize(@data : TextureData)
+    end
+
+    def info(io : IO) : ImageInfo
+      format = @data.format.hdr? ? ColorFormat::RGBA16F : ColorFormat::RGBA8
+      ImageInfo.new(@data.width, @data.height, nil, @data.color_space, @data.alpha_mode, format: format)
+    end
+
+    def describe(io : IO) : Tuple(ImageInfo, TextureLayout?)
+      {info(io), @data.layout}
+    end
+
+    def decode(io : IO) : Image
+      @data.to_image
+    end
+
+    def texture_data(io : IO) : TextureData?
+      @data
+    end
+  end
+
   abstract class NativeTextureSource
   end
 
@@ -177,6 +201,16 @@ module Garnet::Graphics
       values = image.pixels.to_a
       bytes = Bytes.new(values.size) { |i| values[i] }
       @resource = TextureResource.new(info, Content::MemorySource.new(bytes), RGBA8Decoder.new(info), mipmaps: mipmaps)
+    end
+
+    # Wraps precomputed texel levels (`TextureData`, e.g. `RGBA16F` or compressed)
+    # as an in-memory `Texture` uploaded through `Graphics.upload_data`.
+    def initialize(data : TextureData, *, mipmaps : Bool = false)
+      decoder = MemoryTextureDataDecoder.new(data)
+      format = data.format.hdr? ? ColorFormat::RGBA16F : ColorFormat::RGBA8
+      info = ImageInfo.new(data.width, data.height, nil, data.color_space, data.alpha_mode, format: format)
+      @resource = TextureResource.new(info, Content::MemorySource.new(Bytes.empty), decoder,
+        mipmaps: mipmaps, layout: data.layout)
     end
 
     # Reads metadata from *source* and retains it with *decoder* for later decoding.

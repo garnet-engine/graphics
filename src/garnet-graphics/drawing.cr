@@ -305,6 +305,21 @@ module Garnet::Graphics
   # `Drawing` operations use top-left user coordinates. Legacy `Draw` arrays use
   # clip coordinates. The backend owns draw execution and mask sampling.
   module DrawingRenderer
+    # Capability flags reported by this renderer backend.
+    def features : RendererFeatures
+      RendererFeatures.compatibility
+    end
+
+    # Dispatches a compute pass on backends that support compute shaders.
+    def dispatch_compute(pass : ComputePass) : Nil
+      raise NotImplementedError.new("Compute shaders are not supported by #{self.class}")
+    end
+
+    # Reads back the current GPU bytes of a writable `StorageBuffer` populated by `dispatch_compute`.
+    def readback_storage(buffer : StorageBuffer) : Bytes
+      buffer.bytes.dup
+    end
+
     # Uploads *mesh* streams to the cache used by 3D draws and returns the mesh descriptor.
     def prepare(mesh : Mesh3D) : Mesh3D
       check
@@ -314,6 +329,7 @@ module Garnet::Graphics
         mesh.uvs.try { |stream| upload(stream, @floats) }
         mesh.normals.try { |stream| upload(stream, @floats) }
         mesh.colors.try { |stream| upload(stream, @floats) }
+        mesh.tangents.try { |stream| upload(stream, @floats) }
       end
       mesh
     end
@@ -347,6 +363,7 @@ module Garnet::Graphics
     private class TAAHistorySlot
       getter targets : Tuple(RenderTarget, RenderTarget)
       property texture : Texture? = nil
+      property previous_vp : Garnet::Math::Mat4? = nil
       property parity : Int32 = 0
 
       def initialize(width : Int32, height : Int32, format : ColorFormat)
@@ -364,10 +381,12 @@ module Garnet::Graphics
     end
 
     @__taa_history : Hash(Tuple(Int32, Int32, ColorFormat), TAAHistorySlot)?
+    @__taa_frame_index : UInt64 = 0_u64
 
-    # Clears any retained per-renderer TAA temporal history textures.
+    # Clears any retained per-renderer TAA temporal history textures and jitter index.
     def reset_taa_history : Nil
       @__taa_history.try(&.clear)
+      @__taa_frame_index = 0_u64
     end
 
     private def render_3d_pipeline(frame : Frame3D, *, scratch : Bool) : Texture
@@ -375,11 +394,13 @@ module Garnet::Graphics
       needs_upscale = !upscaler.nil? && upscaler.scale < 0.999_f32
       ssr = frame.output.color? ? frame.ssr : nil
       taa = frame.output.color? ? frame.taa : nil
-      has_post = needs_upscale || !ssr.nil? || !taa.nil?
+      motion_blur = frame.output.color? ? frame.motion_blur : nil
+      has_post = needs_upscale || !ssr.nil? || !taa.nil? || !motion_blur.nil?
 
       work_frame = scaled_work_frame(frame, upscaler, needs_upscale)
-      image = profile_3d_pass(work_frame) do
-        (scratch || has_post) ? render_scene_3d_transient(work_frame) : render_scene_3d(work_frame)
+      scene_frame = jittered_work_frame(work_frame, taa)
+      image = profile_3d_pass(scene_frame) do
+        (scratch || has_post) ? render_scene_3d_transient(scene_frame) : render_scene_3d(scene_frame)
       end
 
       if (outline = work_frame.outline) && (mask = work_frame.outline_mask)
@@ -387,7 +408,7 @@ module Garnet::Graphics
       end
 
       return image unless has_post
-      apply_3d_post_passes(frame, work_frame, image, ssr, taa, needs_upscale ? upscaler : nil, scratch: scratch)
+      apply_3d_post_passes(frame, work_frame, image, ssr, taa, motion_blur, needs_upscale ? upscaler : nil, scratch: scratch)
     end
 
     private def scaled_work_frame(frame : Frame3D, upscaler : Upscaler3D?, needs_upscale : Bool) : Frame3D
@@ -396,19 +417,51 @@ module Garnet::Graphics
       frame.with_target(RenderTarget.new(uw, uh, format: frame.target.format, msaa: frame.target.msaa))
     end
 
+    private def jittered_work_frame(work_frame : Frame3D, taa : TAA3D?) : Frame3D
+      return work_frame unless taa
+      jitter = TemporalJitter.new(@__taa_frame_index, taa.jitter_length)
+      @__taa_frame_index &+= 1
+      vp = jitter.jittered_projection(work_frame.view_projection, work_frame.target.width, work_frame.target.height)
+      work_frame.with_view_projection(vp)
+    end
+
+    private def render_velocity_3d(work_frame : Frame3D, previous_vp : Garnet::Math::Mat4?) : Texture
+      vel_frame = work_frame.velocity_frame
+      vel_frame.previous_view_projection = work_frame.previous_view_projection || previous_vp || work_frame.view_projection
+      render_transient_3d(vel_frame)
+    end
+
+    private def taa_slot(target : RenderTarget) : TAAHistorySlot
+      history_map = (@__taa_history ||= {} of Tuple(Int32, Int32, ColorFormat) => TAAHistorySlot)
+      key = {target.width, target.height, target.format}
+      history_map[key] ||= TAAHistorySlot.new(target.width, target.height, target.format)
+    end
+
     private def apply_3d_post_passes(frame : Frame3D, work_frame : Frame3D, image : Texture,
-                                     ssr : SSR3D?, taa : TAA3D?, upscaler : Upscaler3D?,
+                                     ssr : SSR3D?, taa : TAA3D?, motion_blur : MotionBlur3D?, upscaler : Upscaler3D?,
                                      *, scratch : Bool) : Texture
       current = image
       if ssr
         depth_tex = render_transient_3d(work_frame.depth_frame)
-        pass = SSRPass.new(depth_tex, ssr, work_frame.view_projection, work_frame.inverse_view_projection, work_frame.eye)
-        final_step = !taa && !upscaler && !scratch
+        nr_tex = render_transient_3d(work_frame.normal_roughness_frame)
+        pass = SSRPass.new(depth_tex, ssr, work_frame.view_projection, work_frame.inverse_view_projection, work_frame.eye,
+          normal_roughness: nr_tex)
+        final_step = !taa && !motion_blur && !upscaler && !scratch
         current = final_step ? render([effect_draw(current, pass)], frame.target) : render_transient([effect_draw(current, pass)], work_frame.target)
       end
 
+      velocity_tex = nil.as(Texture?)
       if taa
-        current = apply_taa_pass(work_frame.target, current, taa)
+        slot = taa_slot(work_frame.target)
+        velocity_tex = render_velocity_3d(work_frame, slot.previous_vp)
+        current = apply_taa_pass(slot, current, taa, velocity_tex, work_frame.view_projection)
+      end
+
+      if motion_blur && motion_blur.intensity > 0_f32
+        vel = velocity_tex || render_velocity_3d(work_frame, nil)
+        pass = MotionBlurPass.new(vel, motion_blur)
+        final_step = !upscaler && !scratch
+        current = final_step ? render([effect_draw(current, pass)], frame.target) : render_transient([effect_draw(current, pass)], work_frame.target)
       end
 
       if upscaler
@@ -419,17 +472,16 @@ module Garnet::Graphics
       current
     end
 
-    private def apply_taa_pass(target : RenderTarget, current : Texture, taa : TAA3D) : Texture
-      history_map = (@__taa_history ||= {} of Tuple(Int32, Int32, ColorFormat) => TAAHistorySlot)
-      key = {target.width, target.height, target.format}
-      slot = history_map[key] ||= TAAHistorySlot.new(target.width, target.height, target.format)
+    private def apply_taa_pass(slot : TAAHistorySlot, current : Texture, taa : TAA3D,
+                               velocity : Texture, current_vp : Garnet::Math::Mat4) : Texture
       write_target = slot.next_target
       resolved = if prev_tex = slot.texture
-                   render([effect_draw(current, TAAPass.new(prev_tex, taa))], write_target)
+                   render([effect_draw(current, TAAPass.new(prev_tex, taa, velocity: velocity))], write_target)
                  else
                    render([surface_draw(current)], write_target)
                  end
       slot.texture = resolved
+      slot.previous_vp = current_vp
       resolved
     end
 
@@ -504,6 +556,9 @@ module Garnet::Graphics
       cascades = EMPTY_CASCADES
 
       maps = shadows.map { |bound| {bound, render_shadow_3d(bound.settings)} }
+      if local_atlas = frame.local_shadow_atlas
+        return pack_local_shadow_atlas(local_atlas, maps, fields)
+      end
       rows = maps.each_slice(2).to_a
       width = rows.max_of { |row| row.sum { |entry| entry[1].width } }
       height = rows.sum { |row| row.max_of { |entry| entry[1].height } }
@@ -519,12 +574,7 @@ module Garnet::Graphics
             end
             settings = bound.settings
             rect = StaticArray[x.to_f32 / width, y.to_f32 / height, texture.width.to_f32 / width, texture.height.to_f32 / height]
-            if bound.light_index < Environment3D::UNIFORM_MAX_LIGHTS
-              offset = bound.light_index * 24
-              fields[offset, 16] = settings.shader_transform.to_a
-              fields[offset + 16, 4] = rect.to_a
-              fields[offset + 20, 4] = [settings.bias, settings.strength, settings.shader_mode, 0_f32]
-            end
+            write_bound_shadow_fields(fields, bound, rect)
             cascades = settings.cascade_uniforms(rect) if settings.cascaded?
             x += texture.width
           end
@@ -532,6 +582,39 @@ module Garnet::Graphics
         end
       end
       {render_content(atlas, target, 1, true), fields, cascades}
+    end
+
+    private def pack_local_shadow_atlas(local_atlas : LocalShadowAtlas, maps : Array(Tuple(BoundShadow3D, Texture)),
+                                        fields : Array(Float32)) : Tuple(Texture, Array(Float32), Array(Float32))
+      cascades = EMPTY_CASCADES
+      requests = maps.map { |(bound, tex)| {bound.light_index, {tex.width, tex.height}.max} }
+      tiles = local_atlas.pack(requests)
+      tile_by_light = {} of Int32 => LocalShadowTile
+      tiles.each { |tile| tile_by_light[tile.light_index] = tile }
+      target = RenderTarget.new(local_atlas.resolution, local_atlas.resolution)
+      atlas = Drawing.record do |canvas|
+        maps.each do |(bound, texture)|
+          next unless tile = tile_by_light[bound.light_index]?
+          canvas.save do
+            canvas.translate(tile.x.to_f32, tile.y.to_f32)
+            canvas.draw_image(TextureRegion.new(texture), tile.size.to_f32, tile.size.to_f32)
+          end
+          uv = tile.uv_rect
+          rect = StaticArray[uv[0], uv[1], uv[2], uv[3]]
+          write_bound_shadow_fields(fields, bound, rect)
+          cascades = bound.settings.cascade_uniforms(rect) if bound.settings.cascaded?
+        end
+      end
+      {render_content(atlas, target, 1, true), fields, cascades}
+    end
+
+    private def write_bound_shadow_fields(fields : Array(Float32), bound : BoundShadow3D, rect : StaticArray(Float32, 4)) : Nil
+      return unless bound.light_index < Environment3D::UNIFORM_MAX_LIGHTS
+      settings = bound.settings
+      offset = bound.light_index * 24
+      fields[offset, 16] = settings.shader_transform.to_a
+      fields[offset + 16, 4] = rect.to_a
+      fields[offset + 20, 4] = [settings.bias, settings.strength, settings.shader_mode, 0_f32]
     end
 
     private def outline_3d(image : Texture, mask : Texture, target : RenderTarget, style : Outline3D, *, scratch : Bool = false) : Texture
@@ -555,13 +638,22 @@ module Garnet::Graphics
     end
 
     private def resolve_draws_3d(draws : Enumerable(Draw3D)) : Enumerable(Draw3D)
-      # Nothing to render first: pass the list (a frame, usually) on rather
-      # than copy every draw.
-      return draws if draws.none?(&.surface)
+      # Nothing to render or morph first: pass the list (a frame, usually) on
+      # rather than copy every draw.
+      return draws if draws.none? { |draw| draw.surface || draw.morph_weights }
       draws.map do |draw|
+        mesh = if weights = draw.morph_weights
+                 draw.mesh.apply_morphs(weights)
+               else
+                 draw.mesh
+               end
         if surface = draw.surface
           texture = render_content(surface.drawing, surface.target, 2, true)
-          Draw3D.new(draw.mesh, draw.transform, material: draw.material.with_texture(texture), skin: draw.skin, highlighted: draw.highlighted?)
+          Draw3D.new(mesh, draw.transform, material: draw.material.with_texture(texture),
+            skin: draw.skin, highlighted: draw.highlighted?, previous_transform: draw.previous_transform)
+        elsif draw.morph_weights
+          Draw3D.new(mesh, draw.transform, material: draw.material,
+            skin: draw.skin, highlighted: draw.highlighted?, previous_transform: draw.previous_transform)
         else
           draw
         end
@@ -996,7 +1088,7 @@ module Garnet::Graphics
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when ColorLUT
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
-        when SSRPass, TAAPass, UpscalerPass, Lighting2DPass
+        when SSRPass, TAAPass, MotionBlurPass, UpscalerPass, Lighting2DPass
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         else
           raise ArgumentError.new("Unsupported image effect #{effect.class}")

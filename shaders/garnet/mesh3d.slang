@@ -71,6 +71,17 @@ public struct Draw3D {
     public float4 lightmap;
     // The instance's rectangle in the lightmap atlas: xy = scale, zw = offset.
     public float4 lightmapRect;
+    // Previous frame camera and model transforms for per-pixel velocity output.
+    public float4x4 previousViewProjection;
+    public float4x4 previousModel;
+    // 3D SH9 irradiance probe volume: xyz = bounds min/max, probeBoundsMin.w = enabled,
+    // probeBoundsMax.w = nx, probeGrid = (ny, nz, probeBottomUp, hasTangent).
+    public float4 probeBoundsMin;
+    public float4 probeBoundsMax;
+    public float4 probeGrid;
+    // Forward+ extra lights (beyond the first 8 uniform lights, up to 256 total):
+    // x = extraLightCount, y = extraLightsBottomUp, zw = reserved.
+    public float4 clusterParams;
 };
 
 [[vk::binding(0, 0)]] public Sampler2D base;
@@ -83,6 +94,8 @@ public struct Draw3D {
 [[vk::binding(7, 0)]] public Sampler2D specularImage;
 [[vk::binding(8, 0)]] public Sampler2D sceneDepthImage;
 [[vk::binding(10, 0)]] public Sampler2D lightmapImage;
+[[vk::binding(11, 0)]] public Sampler2D probeVolumeImage;
+[[vk::binding(12, 0)]] public Sampler2D clusterDataImage;
 
 public struct VertexInput {
     [[vk::location(0)]] public float3 position : POSITION;
@@ -95,6 +108,8 @@ public struct VertexInput {
     [[vk::location(6)]] public float2 uv1 : TEXCOORD1;
     [[vk::location(7)]] public float2 uv2 : TEXCOORD2;
     [[vk::location(8)]] public float2 uv3 : TEXCOORD3;
+    // MikkTSpace vertex tangent (`Mesh3D#tangents`: xyz + handedness w).
+    [[vk::location(9)]] public float4 tangent : TANGENT;
 };
 
 public struct Varyings {
@@ -111,6 +126,9 @@ public struct Varyings {
     [[vk::location(5)]] public float2 texcoord1 : TEXCOORD1;
     [[vk::location(6)]] public float2 texcoord2 : TEXCOORD2;
     [[vk::location(7)]] public float2 texcoord3 : TEXCOORD3;
+    [[vk::location(8)]] public float4 worldTangent : WORLDTANGENT;
+    [[vk::location(9)]] public float4 currClip : CURRCLIP;
+    [[vk::location(10)]] public float4 prevClip : PREVCLIP;
 };
 
 // UV set *set* (0-3) of a fragment; see `Draw3D.material.w` and `mapUVSet`.
@@ -180,6 +198,17 @@ public float3 lightmapIrradiance(Varyings input) {
     return lightmapImage.Sample(orientedUV(uv, draw.lightmap.x)).rgb * draw.lightmap.y;
 }
 
+// Whether the frame binds an SH9 irradiance probe volume (`Frame3D#probe_volume`).
+public bool hasProbeVolume() {
+    return draw.probeBoundsMin.w > 0.5;
+}
+
+// Evaluates trilinear SH9 irradiance from `probeVolumeImage` at *worldPosition*.
+public float3 probeVolumeIrradiance(float3 worldPosition, float3 normal) {
+    return sampleProbeVolumeSH9(probeVolumeImage, worldPosition, normal,
+        draw.probeBoundsMin, draw.probeBoundsMax, draw.probeGrid);
+}
+
 // The shadow-atlas coordinate of a shadow-view NDC position.
 public float2 shadowAtlasUV(float2 ndc) {
     float2 uv = ndc * float2(0.5, -0.5) + 0.5;
@@ -187,16 +216,23 @@ public float2 shadowAtlasUV(float2 ndc) {
 }
 
 // The vertex stage of every 3D mesh program: instancing, skinning, normals by
-// cofactor, vertex colors and screen-space outline shells.
+// cofactor, vertex tangents, velocity clips, vertex colors and outline shells.
 public Varyings meshVertex(VertexInput input, uint instance) {
     Varyings output;
     float4 point = float4(input.position, 1.0);
     float4x4 model = draw.models[instance];
+    float4x4 skinMatrix = float4x4(
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0
+    );
     if (draw.attributes.w > 0.0) {
         int4 i = int4(input.jointIndices);
         float4 w = input.jointWeights;
-        model = mul(model, draw.joints[i.x] * w.x + draw.joints[i.y] * w.y +
-                           draw.joints[i.z] * w.z + draw.joints[i.w] * w.w);
+        skinMatrix = draw.joints[i.x] * w.x + draw.joints[i.y] * w.y +
+                     draw.joints[i.z] * w.z + draw.joints[i.w] * w.w;
+        model = mul(model, skinMatrix);
     }
     output.worldPosition = mul(model, point).xyz;
     float3 b0 = column(model, 0).xyz, b1 = column(model, 1).xyz, b2 = column(model, 2).xyz;
@@ -204,6 +240,12 @@ public Varyings meshVertex(VertexInput input, uint instance) {
     output.worldNormal = draw.attributes.y > 0.0
         ? signOf(dot(b0, cross(b1, b2))) * mul(cofactor, input.normal)
         : float3(0.0);
+    if (draw.probeGrid.w > 0.5) {
+        float3 wt = mul(model, float4(input.tangent.xyz, 0.0)).xyz;
+        output.worldTangent = float4(wt, input.tangent.w);
+    } else {
+        output.worldTangent = float4(0.0, 0.0, 0.0, 1.0);
+    }
     output.texcoord = draw.attributes.x > 0.0 ? input.uv : float2(0.0);
     output.texcoord1 = draw.attributes.x > 1.5 ? input.uv1 : output.texcoord;
     output.texcoord2 = draw.attributes.x > 2.5 ? input.uv2 : output.texcoord;
@@ -211,6 +253,14 @@ public Varyings meshVertex(VertexInput input, uint instance) {
     output.vertexColor = draw.options.x > 0.0 ? input.color : float4(1.0);
     output.objectPosition = input.position;
     float4 clip = mul(draw.viewProjection, float4(output.worldPosition, 1.0));
+    output.currClip = clip;
+    if (draw.shadow.z == 3.0) {
+        float4x4 prevModel = draw.attributes.w > 0.0 ? mul(draw.previousModel, skinMatrix) : draw.previousModel;
+        float3 prevWorld = mul(prevModel, point).xyz;
+        output.prevClip = mul(draw.previousViewProjection, float4(prevWorld, 1.0));
+    } else {
+        output.prevClip = clip;
+    }
     // Push outline shells across the screen along the projected normal by a
     // constant pixel width, scaled by the object-space normal's length.
     if (draw.outline.x > 0.0 && draw.attributes.y > 0.0 && clip.w > 0.0) {
