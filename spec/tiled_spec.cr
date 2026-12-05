@@ -230,7 +230,7 @@ describe Garnet::Graphics::Tiled do
 
     gate = map.objects(name: "gate").first
     gate.kind.should eq("door")
-    gate.properties["locked"].should eq(true)
+    gate.properties["locked"].should be_true
     gate.properties["key_id"].should eq(42_i64)
     map.objects(name: "path").first.shape.should eq(Garnet::Graphics::Tiled::ObjectShape::Polyline)
 
