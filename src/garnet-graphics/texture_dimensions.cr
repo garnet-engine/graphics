@@ -76,6 +76,39 @@ module Garnet::Graphics
       faces = Array(Array(Bytes)).new(FACE_COUNT) { [face_bytes] }
       new(size, faces, TextureFormat::RGBA8, ColorSpace::Linear)
     end
+
+    # Packs the 6 faces (`[+X, -X, +Y, -Y, +Z, -Z]`, mip 0) into a `3 × 2` 2D
+    # atlas (`size * 3` × `size * 2`) suitable for GPU cubemap sampling on all
+    # backends. Supports uncompressed `RGBA8` and `RGBA16F` cubemaps.
+    def to_atlas_2d : TextureData
+      bpp = case @format
+            when .rgba8?    then 4
+            when .rgba16_f? then 8
+            else
+              raise ArgumentError.new("CubeMapData#to_atlas_2d supports RGBA8 and RGBA16F, not #{@format}")
+            end
+      atlas_w = @size * 3
+      atlas_h = @size * 2
+      row_stride = atlas_w * bpp
+      face_row = @size * bpp
+      out = Bytes.new(atlas_h * row_stride)
+      FACE_COUNT.times do |slot|
+        src = @faces[slot][0]
+        tile_x = (slot % 3) * @size
+        tile_y = (slot // 3) * @size
+        @size.times do |y|
+          dst_off = (tile_y + y) * row_stride + tile_x * bpp
+          src_off = y * face_row
+          out[dst_off, face_row].copy_from(src[src_off, face_row])
+        end
+      end
+      TextureData.new(@format, atlas_w, atlas_h, [out], color_space: @color_space)
+    end
+
+    # Wraps `#to_atlas_2d` in a GPU-uploadable `Texture`.
+    def to_texture : Texture
+      Texture.new(to_atlas_2d)
+    end
   end
 
   # 2D texture array descriptor (`Texture2DArray`) for terrain splat layers,

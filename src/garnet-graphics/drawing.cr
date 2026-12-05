@@ -638,22 +638,15 @@ module Garnet::Graphics
     end
 
     private def resolve_draws_3d(draws : Enumerable(Draw3D)) : Enumerable(Draw3D)
-      # Nothing to render or morph first: pass the list (a frame, usually) on
-      # rather than copy every draw.
-      return draws if draws.none? { |draw| draw.surface || draw.morph_weights }
+      # Nothing to render to a surface first: pass the list (a frame, usually)
+      # on directly. Morph targets are evaluated on the GPU in `mesh3dVertex`.
+      return draws if draws.none?(&.surface)
       draws.map do |draw|
-        mesh = if weights = draw.morph_weights
-                 draw.mesh.apply_morphs(weights)
-               else
-                 draw.mesh
-               end
         if surface = draw.surface
           texture = render_content(surface.drawing, surface.target, 2, true)
-          Draw3D.new(mesh, draw.transform, material: draw.material.with_texture(texture),
-            skin: draw.skin, highlighted: draw.highlighted?, previous_transform: draw.previous_transform)
-        elsif draw.morph_weights
-          Draw3D.new(mesh, draw.transform, material: draw.material,
-            skin: draw.skin, highlighted: draw.highlighted?, previous_transform: draw.previous_transform)
+          Draw3D.new(draw.mesh, draw.transform, material: draw.material.with_texture(texture),
+            skin: draw.skin, highlighted: draw.highlighted?, previous_transform: draw.previous_transform,
+            morph_weights: draw.morph_weights)
         else
           draw
         end

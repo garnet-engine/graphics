@@ -80,8 +80,20 @@ public struct Draw3D {
     public float4 probeBoundsMax;
     public float4 probeGrid;
     // Forward+ extra lights (beyond the first 8 uniform lights, up to 256 total):
-    // x = extraLightCount, y = extraLightsBottomUp, zw = reserved.
+    // x = extraLightCount, y = extraLightsBottomUp, z = reflectionCubemapAtlas, w = morphBottomUp.
     public float4 clusterParams;
+    // Local box-projected ReflectionProbe3D:
+    // reflectionBoundsMin = (min.xyz, boxProjection),
+    // reflectionBoundsMax = (max.xyz, blendDistance),
+    // reflectionOrigin    = (origin.xyz, intensity; 0 disables probe).
+    public float4 reflectionBoundsMin;
+    public float4 reflectionBoundsMax;
+    public float4 reflectionOrigin;
+    // GPU MorphTarget3D blending (up to 8 targets):
+    // morphWeights[0..1] = weights 0..7,
+    // morphParams = (activeTargets, atlasWidth, rowsPerTarget, totalRows).
+    public float4 morphWeights[2];
+    public float4 morphParams;
 };
 
 [[vk::binding(0, 0)]] public Sampler2D base;
@@ -96,6 +108,7 @@ public struct Draw3D {
 [[vk::binding(10, 0)]] public Sampler2D lightmapImage;
 [[vk::binding(11, 0)]] public Sampler2D probeVolumeImage;
 [[vk::binding(12, 0)]] public Sampler2D clusterDataImage;
+[[vk::binding(13, 0)]] public Sampler2D morphTargetsImage;
 
 public struct VertexInput {
     [[vk::location(0)]] public float3 position : POSITION;
@@ -215,11 +228,58 @@ public float2 shadowAtlasUV(float2 ndc) {
     return draw.options.z > 0.0 ? float2(uv.x, 1.0 - uv.y) : uv;
 }
 
-// The vertex stage of every 3D mesh program: instancing, skinning, normals by
-// cofactor, vertex tangents, velocity clips, vertex colors and outline shells.
+float morphWeightAt(int index) {
+    if (index == 0) return draw.morphWeights[0].x;
+    if (index == 1) return draw.morphWeights[0].y;
+    if (index == 2) return draw.morphWeights[0].z;
+    if (index == 3) return draw.morphWeights[0].w;
+    if (index == 4) return draw.morphWeights[1].x;
+    if (index == 5) return draw.morphWeights[1].y;
+    if (index == 6) return draw.morphWeights[1].z;
+    return draw.morphWeights[1].w;
+}
+
+// The vertex stage of every 3D mesh program: GPU morph targets, instancing,
+// skinning, normals by cofactor, vertex tangents, velocity clips, vertex colors
+// and outline shells.
 public Varyings meshVertex(VertexInput input, uint instance) {
+    return meshVertex(input, instance, 0u);
+}
+
+public Varyings meshVertex(VertexInput input, uint instance, uint vertexId) {
     Varyings output;
-    float4 point = float4(input.position, 1.0);
+    float3 basePos = input.position;
+    float3 baseNormal = input.normal;
+    int morphCount = int(draw.morphParams.x + 0.5);
+    if (morphCount > 0) {
+        int atlasWidth = max(int(draw.morphParams.y + 0.5), 1);
+        int rowsPerTarget = max(int(draw.morphParams.z + 0.5), 1);
+        int totalRows = max(int(draw.morphParams.w + 0.5), 1);
+        int vIdx = int(vertexId);
+        int x = vIdx % atlasWidth;
+        int localY = vIdx / atlasWidth;
+        bool flipY = draw.clusterParams.w > 0.5;
+        bool morphedNormals = false;
+        for (int t = 0; t < 8; t++) {
+            if (t >= morphCount) break;
+            float w = morphWeightAt(t);
+            if (abs(w) < 1e-6) continue;
+            int pRow = (t * 2) * rowsPerTarget + localY;
+            int py = flipY ? (totalRows - 1 - pRow) : pRow;
+            float4 posDelta = morphTargetsImage.Load(int3(x, py, 0));
+            basePos += posDelta.xyz * w;
+            if (draw.attributes.y > 0.0 && posDelta.w > 0.5) {
+                int nRow = (t * 2 + 1) * rowsPerTarget + localY;
+                int ny = flipY ? (totalRows - 1 - nRow) : nRow;
+                baseNormal += morphTargetsImage.Load(int3(x, ny, 0)).xyz * w;
+                morphedNormals = true;
+            }
+        }
+        if (morphedNormals && dot(baseNormal, baseNormal) > 1e-12) {
+            baseNormal = normalize(baseNormal);
+        }
+    }
+    float4 point = float4(basePos, 1.0);
     float4x4 model = draw.models[instance];
     float4x4 skinMatrix = float4x4(
         1.0, 0.0, 0.0, 0.0,
@@ -238,7 +298,7 @@ public Varyings meshVertex(VertexInput input, uint instance) {
     float3 b0 = column(model, 0).xyz, b1 = column(model, 1).xyz, b2 = column(model, 2).xyz;
     float3x3 cofactor = fromColumns(cross(b1, b2), cross(b2, b0), cross(b0, b1));
     output.worldNormal = draw.attributes.y > 0.0
-        ? signOf(dot(b0, cross(b1, b2))) * mul(cofactor, input.normal)
+        ? signOf(dot(b0, cross(b1, b2))) * mul(cofactor, baseNormal)
         : float3(0.0);
     if (draw.probeGrid.w > 0.5) {
         float3 wt = mul(model, float4(input.tangent.xyz, 0.0)).xyz;
@@ -251,7 +311,7 @@ public Varyings meshVertex(VertexInput input, uint instance) {
     output.texcoord2 = draw.attributes.x > 2.5 ? input.uv2 : output.texcoord;
     output.texcoord3 = draw.attributes.x > 3.5 ? input.uv3 : output.texcoord;
     output.vertexColor = draw.options.x > 0.0 ? input.color : float4(1.0);
-    output.objectPosition = input.position;
+    output.objectPosition = basePos;
     float4 clip = mul(draw.viewProjection, float4(output.worldPosition, 1.0));
     output.currClip = clip;
     if (draw.shadow.z == 3.0) {

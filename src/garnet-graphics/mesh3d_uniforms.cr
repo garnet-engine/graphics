@@ -22,7 +22,8 @@ module Garnet::Graphics
               debug_view : DebugView3D = DebugView3D::Lit,
               previous_view_projection : Garnet::Math::Mat4? = nil,
               probe_volume : ProbeVolume3D? = nil, probe_bottom_up : Bool = false,
-              extra_light_count : Int32 = 0, extra_lights_bottom_up : Bool = false) : self
+              extra_light_count : Int32 = 0, extra_lights_bottom_up : Bool = false,
+              reflection_probe : ReflectionProbe3D? = nil, morph_bottom_up : Bool = false) : self
       block.view_projection = view_projection
       block.previous_view_projection = previous_view_projection || view_projection
       vectors(environment, 23) { |index, vector| block.set_environment(index, vector) }
@@ -47,7 +48,22 @@ module Garnet::Graphics
         @probe_grid = StaticArray(Float32, 3).new(0_f32)
       end
       block.probe_grid = StaticArray[@probe_grid[0], @probe_grid[1], @probe_grid[2], 0_f32]
-      block.cluster_params = StaticArray[extra_light_count.clamp(0, 248).to_f32, flag(extra_lights_bottom_up), 0_f32, 0_f32]
+      if refl = reflection_probe
+        rlo = refl.bounds.minimum
+        rhi = refl.bounds.maximum
+        rorig = refl.origin
+        block.reflection_bounds_min = vec4(rlo.x, rlo.y, rlo.z, flag(refl.box_projection?))
+        block.reflection_bounds_max = vec4(rhi.x, rhi.y, rhi.z, refl.blend_distance)
+        block.reflection_origin = vec4(rorig.x, rorig.y, rorig.z, refl.environment ? refl.intensity : 0_f32)
+        refl_cube = refl.cubemap_atlas?
+      else
+        block.reflection_bounds_min = StaticArray(Float32, 4).new(0_f32)
+        block.reflection_bounds_max = StaticArray(Float32, 4).new(0_f32)
+        block.reflection_origin = StaticArray(Float32, 4).new(0_f32)
+        refl_cube = false
+      end
+      block.cluster_params = StaticArray[extra_light_count.clamp(0, 248).to_f32, flag(extra_lights_bottom_up),
+        flag(refl_cube), flag(morph_bottom_up)]
       @shadow_bottom_up = shadow_bottom_up
       @debug_view = debug_view
       self
@@ -100,7 +116,24 @@ module Garnet::Graphics
       block.outline = outline
       block.scene_depth_params = scene_depth_params
       skin.try &.each_matrix { |matrix, index| block.set_joints(index, matrix) }
+      pack_morphs(draw)
       block.bytes
+    end
+
+    private def pack_morphs(draw : Draw3D) : Nil
+      if (weights = draw.morph_weights) && !draw.mesh.morph_targets.empty?
+        count = {weights.size, draw.mesh.morph_targets.size, Mesh3D::MAX_MORPH_TARGETS}.min
+        w0 = StaticArray(Float32, 4).new { |idx| idx < count ? weights[idx] : 0_f32 }
+        w1 = StaticArray(Float32, 4).new { |idx| (idx + 4) < count ? weights[idx + 4] : 0_f32 }
+        atlas_w, rows_per, total_rows = draw.mesh.morph_atlas_dimensions
+        block.set_morph_weights(0, w0)
+        block.set_morph_weights(1, w1)
+        block.morph_params = vec4(count.to_f32, atlas_w.to_f32, rows_per.to_f32, total_rows.to_f32)
+      else
+        block.set_morph_weights(0, StaticArray(Float32, 4).new(0_f32))
+        block.set_morph_weights(1, StaticArray(Float32, 4).new(0_f32))
+        block.morph_params = StaticArray(Float32, 4).new(0_f32)
+      end
     end
 
     private def flag(value : Bool) : Float32

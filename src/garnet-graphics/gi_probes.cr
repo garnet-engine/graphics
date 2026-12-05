@@ -333,6 +333,7 @@ module Garnet::Graphics
     getter intensity : Float32
     getter? box_projection : Bool
     getter environment : Texture?
+    getter? cubemap_atlas : Bool
 
     def initialize(
       @bounds : Garnet::Math::Bounds3D,
@@ -342,11 +343,19 @@ module Garnet::Graphics
       @priority : Int32 = 0,
       @intensity : Float32 = 1_f32,
       @box_projection : Bool = true,
-      @environment : Texture? = nil,
+      environment : Texture? = nil,
+      cubemap : CubeMapData? = nil,
     )
       @origin = origin || @bounds.center
       raise ArgumentError.new("blend_distance must be nonnegative") unless @blend_distance.finite? && @blend_distance >= 0
       raise ArgumentError.new("intensity must be nonnegative") unless @intensity.finite? && @intensity >= 0
+      if cube = cubemap
+        @environment = environment || cube.to_texture
+        @cubemap_atlas = environment.nil?
+      else
+        @environment = environment
+        @cubemap_atlas = false
+      end
     end
 
     # Applies local AABB box-projection parallax correction to reflection vector *reflect_dir*.

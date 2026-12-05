@@ -327,3 +327,82 @@ public float3 specularEnvironment(Sampler2D image, float3 normal, float3 eye, fl
     float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - max(dot(normal, eye), 0.0), 5.0);
     return lerp(radiance, broad * 0.25, spread * 0.8) * fresnel * intensity;
 }
+
+// Applies local AABB box-projection parallax correction to a reflection direction.
+public float3 boxProjectedDirection(float3 worldPos, float3 dir, float3 lo, float3 hi, float3 origin) {
+    float3 safeDir = float3(
+        abs(dir.x) < 1e-6 ? (dir.x < 0.0 ? -1e-6 : 1e-6) : dir.x,
+        abs(dir.y) < 1e-6 ? (dir.y < 0.0 ? -1e-6 : 1e-6) : dir.y,
+        abs(dir.z) < 1e-6 ? (dir.z < 0.0 ? -1e-6 : 1e-6) : dir.z
+    );
+    float3 t0 = (lo - worldPos) / safeDir;
+    float3 t1 = (hi - worldPos) / safeDir;
+    float3 tmax = max(t0, t1);
+    float dist = min(min(tmax.x, tmax.y), tmax.z);
+    if (dist <= 0.0) return dir;
+    float3 corrected = (worldPos + dir * dist) - origin;
+    return dot(corrected, corrected) > 1e-10 ? normalize(corrected) : dir;
+}
+
+// Smooth edge influence weight `[0, 1]` of a local reflection probe AABB.
+public float reflectionProbeWeight(float3 worldPos, float3 lo, float3 hi, float blendDistance) {
+    float3 d = min(worldPos - lo, hi - worldPos);
+    float edge = min(min(d.x, d.y), d.z);
+    if (edge <= 0.0) return 0.0;
+    if (blendDistance <= 1e-5) return 1.0;
+    return clamp(edge / blendDistance, 0.0, 1.0);
+}
+
+// Maps a 3D direction onto a 3x2 cubemap face atlas ([+X, -X, +Y, -Y, +Z, -Z]).
+float2 cubeAtlasUV(float3 dir, float2 atlasSize, float flip) {
+    float3 a = abs(dir);
+    float2 localUV;
+    int slot;
+    if (a.x >= a.y && a.x >= a.z) {
+        bool pos = dir.x >= 0.0;
+        slot = pos ? 0 : 1;
+        localUV = float2(pos ? -dir.z : dir.z, -dir.y) / max(a.x, 1e-6);
+    } else if (a.y >= a.z) {
+        bool pos = dir.y >= 0.0;
+        slot = pos ? 2 : 3;
+        localUV = float2(dir.x, pos ? dir.z : -dir.z) / max(a.y, 1e-6);
+    } else {
+        bool pos = dir.z >= 0.0;
+        slot = pos ? 4 : 5;
+        localUV = float2(pos ? dir.x : -dir.x, -dir.y) / max(a.z, 1e-6);
+    }
+    float2 faceSize = max(atlasSize / float2(3.0, 2.0), float2(1.0));
+    float2 margin = float2(0.5) / faceSize;
+    float2 uv = clamp(localUV * 0.5 + 0.5, margin, 1.0 - margin);
+    uv = (uv + float2(float(slot % 3), float(slot / 3))) / float2(3.0, 2.0);
+    return float2(uv.x, lerp(uv.y, 1.0 - uv.y, flip));
+}
+
+float3 sampleReflectionMap(Sampler2D image, float3 direction, float2 atlasSize, float flip, float isCubemap) {
+    float2 uv = isCubemap > 0.5 ? cubeAtlasUV(direction, atlasSize, flip) : environmentUV(direction, flip);
+    return image.SampleLevel(uv, 0.0).rgb;
+}
+
+// Evaluates specular IBL from a local box-projected ReflectionProbe3D (supporting
+// both 3x2 cubemap atlases from `CubeMapData` and equirectangular maps).
+public float3 specularReflectionProbe(Sampler2D image, float3 worldPos, float3 normal, float3 eye,
+                                      float3 albedo, float metallic, float roughness,
+                                      float4 boundsMin, float4 boundsMax, float4 originIntensity,
+                                      float2 atlasSize, float flip, float isCubemap) {
+    float3 refl = dot(eye, eye) > 0.0 ? normalize(reflect(-eye, normal)) : normal;
+    float3 direction = boundsMin.w > 0.5
+        ? boxProjectedDirection(worldPos, refl, boundsMin.xyz, boundsMax.xyz, originIntensity.xyz)
+        : refl;
+    float3 axis = abs(direction.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(axis, direction));
+    float3 bitangent = cross(direction, tangent);
+    float spread = roughness * roughness;
+    float3 radiance = sampleReflectionMap(image, direction, atlasSize, flip, isCubemap);
+    float3 broad = sampleReflectionMap(image, normalize(direction + tangent * spread), atlasSize, flip, isCubemap)
+                 + sampleReflectionMap(image, normalize(direction - tangent * spread), atlasSize, flip, isCubemap)
+                 + sampleReflectionMap(image, normalize(direction + bitangent * spread), atlasSize, flip, isCubemap)
+                 + sampleReflectionMap(image, normalize(direction - bitangent * spread), atlasSize, flip, isCubemap);
+    float3 f0 = lerp(float3(0.04), albedo, metallic);
+    float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - max(dot(normal, eye), 0.0), 5.0);
+    return lerp(radiance, broad * 0.25, spread * 0.8) * fresnel * originIntensity.w;
+}
