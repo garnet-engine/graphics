@@ -812,6 +812,63 @@ module Garnet::Graphics
       bytes
     end
 
+    # Maximum width of the GPU morph delta atlas texture (vertices wrap onto
+    # multiple rows so large meshes stay within every GPU's 2D texture limits).
+    MORPH_ATLAS_WIDTH = 1024
+
+    @morph_atlas_texture : Texture? = nil
+
+    # Dimensions `{atlas_width, rows_per_target, total_rows}` of `#morph_atlas_texture`,
+    # or `{0, 0, 0}` when the mesh has no morph targets.
+    def morph_atlas_dimensions : Tuple(Int32, Int32, Int32)
+      return {0, 0, 0} if @morph_targets.empty?
+      vcount = vertex_count
+      width = {vcount, MORPH_ATLAS_WIDTH}.min
+      rows_per_target = (vcount + width - 1) // width
+      total_rows = @morph_targets.size * rows_per_target * 2
+      {width, rows_per_target, total_rows}
+    end
+
+    # Lazily packs all morph target position and normal deltas into an `RGBA16F`
+    # 2D atlas texture uploaded once per `Mesh3D` and sampled in the vertex
+    # shader by `SV_VulkanVertexID`. For each target `t`, rows
+    # `[t * 2 * rows_per_target, (t * 2 + 1) * rows_per_target)` store
+    # `(dx, dy, dz, has_normals)` and the next `rows_per_target` rows store
+    # `(dnx, dny, dnz, 0)`.
+    def morph_atlas_texture : Texture?
+      return nil if @morph_targets.empty?
+      @morph_atlas_texture ||= begin
+        vcount = vertex_count
+        width, rows_per_target, total_rows = morph_atlas_dimensions
+        floats = Array(Float32).new(width * total_rows * 4, 0_f32)
+        @morph_targets.each_with_index do |target, t_idx|
+          pd = target.position_deltas
+          nd = target.normal_deltas
+          has_n = nd ? 1_f32 : 0_f32
+          pos_row_base = (t_idx * 2) * rows_per_target
+          norm_row_base = (t_idx * 2 + 1) * rows_per_target
+          vcount.times do |v_idx|
+            x = v_idx % width
+            local_y = v_idx // width
+            p_off = ((pos_row_base + local_y) * width + x) * 4
+            floats[p_off] = pd[v_idx * 3]
+            floats[p_off + 1] = pd[v_idx * 3 + 1]
+            floats[p_off + 2] = pd[v_idx * 3 + 2]
+            floats[p_off + 3] = has_n
+            if nd
+              n_off = ((norm_row_base + local_y) * width + x) * 4
+              floats[n_off] = nd[v_idx * 3]
+              floats[n_off + 1] = nd[v_idx * 3 + 1]
+              floats[n_off + 2] = nd[v_idx * 3 + 2]
+            end
+          end
+        end
+        data = TextureData.new(TextureFormat::RGBA16F, width, total_rows, [HalfFloat.pack(floats)],
+          color_space: ColorSpace::Linear)
+        Texture.new(data)
+      end
+    end
+
     def vertex_count : Int32
       positions.size // 3
     end

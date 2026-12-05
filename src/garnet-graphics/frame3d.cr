@@ -808,6 +808,7 @@ module Garnet::Graphics
     private def copy_post_state_to(other : Frame3D) : Nil
       other.previous_view_projection = @previous_view_projection
       other.probe_volume = @probe_volume
+      other.reflection_probe = @reflection_probe
       other.reflection_probes = @reflection_probes
       other.local_shadow_atlas = @local_shadow_atlas
       other.motion_blur = @motion_blur
@@ -909,12 +910,29 @@ module Garnet::Graphics
     property previous_view_projection : Garnet::Math::Mat4? = nil
     # Optional 3D SH9 irradiance probe volume for indirect lighting.
     property probe_volume : ProbeVolume3D? = nil
-    # Optional local box-projected reflection probes.
+    # Optional single local box-projected reflection probe bound for GPU specular sampling.
+    property reflection_probe : ReflectionProbe3D? = nil
+    # Optional set of local box-projected reflection probes.
     property reflection_probes : ReflectionProbeSet3D? = nil
     # Optional subdivided local shadow atlas for point/spot shadow casters.
     property local_shadow_atlas : LocalShadowAtlas? = nil
     # Optional per-pixel camera/object motion blur post pass.
     property motion_blur : MotionBlur3D? = nil
+
+    # Returns the active local `ReflectionProbe3D` for GPU sampling: prefers
+    # `#reflection_probe`, else the highest-priority probe in `#reflection_probes`
+    # covering `#eye` (or the highest-priority probe with an environment texture).
+    def active_reflection_probe : ReflectionProbe3D?
+      if direct = @reflection_probe
+        return direct if direct.environment
+      end
+      if set = @reflection_probes
+        chosen = set.select(@eye, 1).first?.try(&.[0])
+        return chosen if chosen && chosen.environment
+        return set.probes.select(&.environment).max_by?(&.priority)
+      end
+      nil
+    end
 
     # Builds a depth-only frame (`Output3D::Depth`) for the opaque and cutout
     # draws in this frame, encoded into 24-bit RGB cleared to far depth (1.0).

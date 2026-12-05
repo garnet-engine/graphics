@@ -8,10 +8,10 @@
 import garnet.lighting;
 
 [shader("vertex")]
-// SV_VulkanInstanceID is gl_InstanceIndex: the renderer draws with base
-// instance 0, and plain SV_InstanceID would need the shaderDrawParameters feature.
-Varyings mesh3dVertex(VertexInput input, uint instance : SV_VulkanInstanceID) {
-    return meshVertex(input, instance);
+// SV_VulkanInstanceID is gl_InstanceIndex and SV_VulkanVertexID is gl_VertexIndex:
+// neither requires the Vulkan shaderDrawParameters feature.
+Varyings mesh3dVertex(VertexInput input, uint instance : SV_VulkanInstanceID, uint vertexId : SV_VulkanVertexID) {
+    return meshVertex(input, instance, vertexId);
 }
 
 float cascadeShadowVisibility(float3 worldPosition) {
@@ -126,9 +126,26 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
         probe = probeVolumeIrradiance(worldPosition, normal);
     }
     float3 reflected = (light + probe) * albedo * (1.0 - metallic) * ambientOcclusion;
-    if (draw.physical.x > 0.0 && draw.environment[21].z > 0.0)
-        reflected += ambientOcclusion * specularEnvironment(specularImage, normal, eye, albedo,
-            metallic, roughness, draw.environment[21].z, draw.environment[21].w);
+    if (draw.physical.x > 0.0) {
+        if (draw.reflectionOrigin.w > 0.0) {
+            float probeW = reflectionProbeWeight(worldPosition, draw.reflectionBoundsMin.xyz,
+                draw.reflectionBoundsMax.xyz, draw.reflectionBoundsMax.w);
+            if (probeW > 0.0) {
+                reflected += ambientOcclusion * probeW * specularReflectionProbe(
+                    specularImage, worldPosition, normal, eye, albedo, metallic, roughness,
+                    draw.reflectionBoundsMin, draw.reflectionBoundsMax, draw.reflectionOrigin,
+                    textureExtent(specularImage), draw.environment[21].w, draw.clusterParams.z);
+            }
+            if (probeW < 1.0 && draw.environment[21].z > 0.0) {
+                reflected += ambientOcclusion * (1.0 - probeW) * specularEnvironment(
+                    specularImage, normal, eye, albedo, metallic, roughness,
+                    draw.environment[21].z, draw.environment[21].w);
+            }
+        } else if (draw.environment[21].z > 0.0) {
+            reflected += ambientOcclusion * specularEnvironment(specularImage, normal, eye, albedo,
+                metallic, roughness, draw.environment[21].z, draw.environment[21].w);
+        }
+    }
     float visibility = 1.0;
     bool directionalShadow = draw.shadow.w == 1.0 || draw.shadow.w == 3.0 || draw.shadow.w == 4.0 || draw.shadow.w == 5.0;
     if (draw.shadow.w == 2.0) {

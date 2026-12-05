@@ -77,9 +77,14 @@ struct Draw3D_std140
     float4 probeBoundsMax;
     float4 probeGrid;
     float4 clusterParams;
+    float4 reflectionBoundsMin;
+    float4 reflectionBoundsMax;
+    float4 reflectionOrigin;
+    _Array_std140_vector_float_4_2 morphWeights;
+    float4 morphParams;
 };
 
-constant float _1163 = {};
+constant float _1655 = {};
 
 struct mesh3dVertex_out
 {
@@ -111,200 +116,351 @@ struct mesh3dVertex_in
     float4 input_tangent [[attribute(9)]];
 };
 
-vertex mesh3dVertex_out mesh3dVertex(mesh3dVertex_in in [[stage_in]], constant Draw3D_std140& draw [[buffer(2)]], uint gl_InstanceIndex [[instance_id]])
+vertex mesh3dVertex_out mesh3dVertex(mesh3dVertex_in in [[stage_in]], constant Draw3D_std140& draw [[buffer(2)]], texture2d<float> morphTargetsImage [[texture(13)]], sampler morphTargetsImageSmplr [[sampler(13)]], uint gl_InstanceIndex [[instance_id]], uint gl_VertexIndex [[vertex_id]])
 {
     mesh3dVertex_out out = {};
     uint _41 = uint(int(gl_InstanceIndex));
-    float2 _1128 = in.input_uv;
-    float3 _1129 = in.input_normal;
-    float4 _1130 = in.input_jointIndices;
-    float4 _1131 = in.input_jointWeights;
-    float4 _1132 = in.input_color;
-    float2 _1133 = in.input_uv1;
-    float2 _1134 = in.input_uv2;
-    float2 _1135 = in.input_uv3;
-    float4 _1136 = in.input_tangent;
-    float4 _664 = float4(in.input_position, 1.0);
-    float4x4 _651;
-    float4x4 _652;
+    float2 _1620 = in.input_uv;
+    float4 _1622 = in.input_jointIndices;
+    float4 _1623 = in.input_jointWeights;
+    float4 _1624 = in.input_color;
+    float2 _1625 = in.input_uv1;
+    float2 _1626 = in.input_uv2;
+    float2 _1627 = in.input_uv3;
+    float4 _1628 = in.input_tangent;
+    int _968 = int(draw.morphParams.x + 0.5);
+    bool _942;
+    float3 _943;
+    float3 _944;
+    float3 _945;
+    if (_968 > 0)
+    {
+        int _975 = max(int(draw.morphParams.y + 0.5), 1);
+        int _980 = max(int(draw.morphParams.z + 0.5), 1);
+        int _985 = max(int(draw.morphParams.w + 0.5), 1);
+        int _987 = int(gl_VertexIndex) - _975 * (int(gl_VertexIndex) / _975);
+        int _988 = int(gl_VertexIndex) / _975;
+        bool _992 = draw.clusterParams.w > 0.5;
+        _942 = false;
+        int _946 = 0;
+        _943 = in.input_position;
+        _944 = in.input_normal;
+        int _947;
+        bool _948;
+        bool _949;
+        int _950;
+        float _1416;
+        for (;;)
+        {
+            bool _995_ladder_break = false;
+            do
+            {
+                if (!(_946 < 8))
+                {
+                    _995_ladder_break = true;
+                    break;
+                }
+                if (_946 >= _968)
+                {
+                    _995_ladder_break = true;
+                    break;
+                }
+                do
+                {
+                    if (_946 == 0)
+                    {
+                        _1416 = draw.morphWeights.data[0].x;
+                        break;
+                    }
+                    if (_946 == 1)
+                    {
+                        _1416 = draw.morphWeights.data[0].y;
+                        break;
+                    }
+                    if (_946 == 2)
+                    {
+                        _1416 = draw.morphWeights.data[0].z;
+                        break;
+                    }
+                    if (_946 == 3)
+                    {
+                        _1416 = draw.morphWeights.data[0].w;
+                        break;
+                    }
+                    if (_946 == 4)
+                    {
+                        _1416 = draw.morphWeights.data[1].x;
+                        break;
+                    }
+                    if (_946 == 5)
+                    {
+                        _1416 = draw.morphWeights.data[1].y;
+                        break;
+                    }
+                    if (_946 == 6)
+                    {
+                        _1416 = draw.morphWeights.data[1].z;
+                        break;
+                    }
+                    _1416 = draw.morphWeights.data[1].w;
+                    break;
+                } while(false);
+                if (abs(_1416) < 9.9999999747524270787835121154785e-07)
+                {
+                    _945 = _944;
+                    break;
+                }
+                int _1012 = _946 * 2;
+                int _1014 = (_1012 * _980) + _988;
+                if (_992)
+                {
+                    _947 = (_985 - 1) - _1014;
+                }
+                else
+                {
+                    _947 = _1014;
+                }
+                float4 _1024 = morphTargetsImage.read(uint2(int2(_987, _947)), 0);
+                if (draw.attributes.y > 0.0)
+                {
+                    _948 = _1024.w > 0.5;
+                }
+                else
+                {
+                    _948 = false;
+                }
+                if (_948)
+                {
+                    int _1043 = ((_1012 + 1) * _980) + _988;
+                    if (_992)
+                    {
+                        _950 = (_985 - 1) - _1043;
+                    }
+                    else
+                    {
+                        _950 = _1043;
+                    }
+                    _949 = true;
+                    _945 = _944 + (morphTargetsImage.read(uint2(int2(_987, _950)), 0).xyz * _1416);
+                }
+                else
+                {
+                    _949 = _942;
+                    _945 = _944;
+                }
+                _942 = _949;
+                _943 += (_1024.xyz * _1416);
+                break;
+            } while(false);
+            if (_995_ladder_break)
+            {
+                break;
+            }
+            _946++;
+            _944 = _945;
+            continue;
+        }
+        if (_942)
+        {
+            _942 = dot(_944, _944) > 9.9999999600419720025001879548654e-13;
+        }
+        else
+        {
+            _942 = false;
+        }
+        if (_942)
+        {
+            _945 = fast::normalize(_944);
+        }
+        else
+        {
+            _945 = _944;
+        }
+    }
+    else
+    {
+        _943 = in.input_position;
+        _945 = in.input_normal;
+    }
+    float4 _1090 = float4(_943, 1.0);
+    float4x4 _951;
+    float4x4 _952;
     if (draw.attributes.w > 0.0)
     {
-        int4 _676 = int4(_1130);
-        int _680 = _676.x;
-        int _694 = _676.y;
-        int _720 = _676.z;
-        int _746 = _676.w;
-        float4x4 _771 = float4x4((((float4(draw.joints.data[_680][0][0], draw.joints.data[_680][1][0], draw.joints.data[_680][2][0], draw.joints.data[_680][3][0]) * _1131.x) + (float4(draw.joints.data[_694][0][0], draw.joints.data[_694][1][0], draw.joints.data[_694][2][0], draw.joints.data[_694][3][0]) * _1131.y)) + (float4(draw.joints.data[_720][0][0], draw.joints.data[_720][1][0], draw.joints.data[_720][2][0], draw.joints.data[_720][3][0]) * _1131.z)) + (float4(draw.joints.data[_746][0][0], draw.joints.data[_746][1][0], draw.joints.data[_746][2][0], draw.joints.data[_746][3][0]) * _1131.w), (((float4(draw.joints.data[_680][0][1], draw.joints.data[_680][1][1], draw.joints.data[_680][2][1], draw.joints.data[_680][3][1]) * _1131.x) + (float4(draw.joints.data[_694][0][1], draw.joints.data[_694][1][1], draw.joints.data[_694][2][1], draw.joints.data[_694][3][1]) * _1131.y)) + (float4(draw.joints.data[_720][0][1], draw.joints.data[_720][1][1], draw.joints.data[_720][2][1], draw.joints.data[_720][3][1]) * _1131.z)) + (float4(draw.joints.data[_746][0][1], draw.joints.data[_746][1][1], draw.joints.data[_746][2][1], draw.joints.data[_746][3][1]) * _1131.w), (((float4(draw.joints.data[_680][0][2], draw.joints.data[_680][1][2], draw.joints.data[_680][2][2], draw.joints.data[_680][3][2]) * _1131.x) + (float4(draw.joints.data[_694][0][2], draw.joints.data[_694][1][2], draw.joints.data[_694][2][2], draw.joints.data[_694][3][2]) * _1131.y)) + (float4(draw.joints.data[_720][0][2], draw.joints.data[_720][1][2], draw.joints.data[_720][2][2], draw.joints.data[_720][3][2]) * _1131.z)) + (float4(draw.joints.data[_746][0][2], draw.joints.data[_746][1][2], draw.joints.data[_746][2][2], draw.joints.data[_746][3][2]) * _1131.w), (((float4(draw.joints.data[_680][0][3], draw.joints.data[_680][1][3], draw.joints.data[_680][2][3], draw.joints.data[_680][3][3]) * _1131.x) + (float4(draw.joints.data[_694][0][3], draw.joints.data[_694][1][3], draw.joints.data[_694][2][3], draw.joints.data[_694][3][3]) * _1131.y)) + (float4(draw.joints.data[_720][0][3], draw.joints.data[_720][1][3], draw.joints.data[_720][2][3], draw.joints.data[_720][3][3]) * _1131.z)) + (float4(draw.joints.data[_746][0][3], draw.joints.data[_746][1][3], draw.joints.data[_746][2][3], draw.joints.data[_746][3][3]) * _1131.w));
-        _651 = _771 * transpose(draw.models.data[_41]);
-        _652 = _771;
+        int4 _1102 = int4(_1622);
+        int _1106 = _1102.x;
+        int _1120 = _1102.y;
+        int _1146 = _1102.z;
+        int _1172 = _1102.w;
+        float4x4 _1197 = float4x4((((float4(draw.joints.data[_1106][0][0], draw.joints.data[_1106][1][0], draw.joints.data[_1106][2][0], draw.joints.data[_1106][3][0]) * _1623.x) + (float4(draw.joints.data[_1120][0][0], draw.joints.data[_1120][1][0], draw.joints.data[_1120][2][0], draw.joints.data[_1120][3][0]) * _1623.y)) + (float4(draw.joints.data[_1146][0][0], draw.joints.data[_1146][1][0], draw.joints.data[_1146][2][0], draw.joints.data[_1146][3][0]) * _1623.z)) + (float4(draw.joints.data[_1172][0][0], draw.joints.data[_1172][1][0], draw.joints.data[_1172][2][0], draw.joints.data[_1172][3][0]) * _1623.w), (((float4(draw.joints.data[_1106][0][1], draw.joints.data[_1106][1][1], draw.joints.data[_1106][2][1], draw.joints.data[_1106][3][1]) * _1623.x) + (float4(draw.joints.data[_1120][0][1], draw.joints.data[_1120][1][1], draw.joints.data[_1120][2][1], draw.joints.data[_1120][3][1]) * _1623.y)) + (float4(draw.joints.data[_1146][0][1], draw.joints.data[_1146][1][1], draw.joints.data[_1146][2][1], draw.joints.data[_1146][3][1]) * _1623.z)) + (float4(draw.joints.data[_1172][0][1], draw.joints.data[_1172][1][1], draw.joints.data[_1172][2][1], draw.joints.data[_1172][3][1]) * _1623.w), (((float4(draw.joints.data[_1106][0][2], draw.joints.data[_1106][1][2], draw.joints.data[_1106][2][2], draw.joints.data[_1106][3][2]) * _1623.x) + (float4(draw.joints.data[_1120][0][2], draw.joints.data[_1120][1][2], draw.joints.data[_1120][2][2], draw.joints.data[_1120][3][2]) * _1623.y)) + (float4(draw.joints.data[_1146][0][2], draw.joints.data[_1146][1][2], draw.joints.data[_1146][2][2], draw.joints.data[_1146][3][2]) * _1623.z)) + (float4(draw.joints.data[_1172][0][2], draw.joints.data[_1172][1][2], draw.joints.data[_1172][2][2], draw.joints.data[_1172][3][2]) * _1623.w), (((float4(draw.joints.data[_1106][0][3], draw.joints.data[_1106][1][3], draw.joints.data[_1106][2][3], draw.joints.data[_1106][3][3]) * _1623.x) + (float4(draw.joints.data[_1120][0][3], draw.joints.data[_1120][1][3], draw.joints.data[_1120][2][3], draw.joints.data[_1120][3][3]) * _1623.y)) + (float4(draw.joints.data[_1146][0][3], draw.joints.data[_1146][1][3], draw.joints.data[_1146][2][3], draw.joints.data[_1146][3][3]) * _1623.z)) + (float4(draw.joints.data[_1172][0][3], draw.joints.data[_1172][1][3], draw.joints.data[_1172][2][3], draw.joints.data[_1172][3][3]) * _1623.w));
+        _951 = _1197 * transpose(draw.models.data[_41]);
+        _952 = _1197;
     }
     else
     {
-        _651 = transpose(draw.models.data[_41]);
-        _652 = float4x4(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 1.0));
+        _951 = transpose(draw.models.data[_41]);
+        _952 = float4x4(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 1.0));
     }
-    float3 _1066 = (_664 * _651).xyz;
-    float3 _781 = float4(_651[0].x, _651[1].x, _651[2].x, _1163).xyz;
-    float3 _784 = float4(_651[0].y, _651[1].y, _651[2].y, _1163).xyz;
-    float3 _787 = float4(_651[0].z, _651[1].z, _651[2].z, _1163).xyz;
-    float3 _788 = cross(_784, _787);
-    float3 _653;
+    float3 _1558 = (_1090 * _951).xyz;
+    float3 _1207 = float4(_951[0].x, _951[1].x, _951[2].x, _1655).xyz;
+    float3 _1210 = float4(_951[0].y, _951[1].y, _951[2].y, _1655).xyz;
+    float3 _1213 = float4(_951[0].z, _951[1].z, _951[2].z, _1655).xyz;
+    float3 _1214 = cross(_1210, _1213);
     if (draw.attributes.y > 0.0)
     {
-        float _797 = dot(_781, _788);
-        float _1053;
-        if (_797 > 0.0)
+        float _1223 = dot(_1207, _1214);
+        float _1545;
+        if (_1223 > 0.0)
         {
-            _1053 = 1.0;
+            _1545 = 1.0;
         }
         else
         {
-            if (_797 < 0.0)
+            if (_1223 < 0.0)
             {
-                _1053 = -1.0;
+                _1545 = -1.0;
             }
             else
             {
-                _1053 = 0.0;
+                _1545 = 0.0;
             }
         }
-        _653 = (_1129 * transpose(float3x3(_788, cross(_787, _781), cross(_781, _784)))) * _1053;
+        _944 = (_945 * transpose(float3x3(_1214, cross(_1213, _1207), cross(_1207, _1210)))) * _1545;
     }
     else
     {
-        _653 = float3(0.0);
+        _944 = float3(0.0);
     }
-    float3 _1067 = _653;
-    float4 _1074;
+    float3 _1559 = _944;
+    float4 _1566;
     if (draw.probeGrid.w > 0.5)
     {
-        _1074 = float4((float4(_1136.xyz, 0.0) * _651).xyz, _1136.w);
+        _1566 = float4((float4(_1628.xyz, 0.0) * _951).xyz, _1628.w);
     }
     else
     {
-        _1074 = float4(0.0, 0.0, 0.0, 1.0);
+        _1566 = float4(0.0, 0.0, 0.0, 1.0);
     }
-    float2 _654;
+    float2 _953;
     if (draw.attributes.x > 0.0)
     {
-        _654 = _1128;
+        _953 = _1620;
     }
     else
     {
-        _654 = float2(0.0);
+        _953 = float2(0.0);
     }
-    float2 _1068 = _654;
+    float2 _1560 = _953;
     if (draw.attributes.x > 1.5)
     {
-        _654 = _1133;
+        _953 = _1625;
     }
     else
     {
-        _654 = _1068;
+        _953 = _1560;
     }
-    float2 _1071 = _654;
+    float2 _1563 = _953;
     if (draw.attributes.x > 2.5)
     {
-        _654 = _1134;
+        _953 = _1626;
     }
     else
     {
-        _654 = _1068;
+        _953 = _1560;
     }
-    float2 _1072 = _654;
+    float2 _1564 = _953;
     if (draw.attributes.x > 3.5)
     {
-        _654 = _1135;
+        _953 = _1627;
     }
     else
     {
-        _654 = _1068;
+        _953 = _1560;
     }
-    float2 _1073 = _654;
-    float4 _655;
+    float2 _1565 = _953;
+    float4 _954;
     if (draw.options.x > 0.0)
     {
-        _655 = _1132;
+        _954 = _1624;
     }
     else
     {
-        _655 = float4(1.0);
+        _954 = float4(1.0);
     }
-    float4 _1069 = _655;
-    float3 _1070 = in.input_position;
-    float4 _883 = draw.viewProjection * float4(_1066, 1.0);
-    float4 _656 = _883;
-    float4 _1075 = _883;
-    float4 _1076;
+    float4 _1561 = _954;
+    float3 _1562 = _943;
+    float4 _1309 = draw.viewProjection * float4(_1558, 1.0);
+    float4 _955 = _1309;
+    float4 _1567 = _1309;
+    float4 _1568;
     if (draw.shadow.z == 3.0)
     {
-        float4x4 _657;
+        float4x4 _956;
         if (draw.attributes.w > 0.0)
         {
-            _657 = _652 * transpose(draw.previousModel);
+            _956 = _952 * transpose(draw.previousModel);
         }
         else
         {
-            _657 = transpose(draw.previousModel);
+            _956 = transpose(draw.previousModel);
         }
-        _1076 = draw.previousViewProjection * float4((_664 * _657).xyz, 1.0);
+        _1568 = draw.previousViewProjection * float4((_1090 * _956).xyz, 1.0);
     }
     else
     {
-        _1076 = _656;
+        _1568 = _955;
     }
-    bool _658;
     if (draw.outline.x > 0.0)
     {
-        _658 = draw.attributes.y > 0.0;
+        _942 = draw.attributes.y > 0.0;
     }
     else
     {
-        _658 = false;
+        _942 = false;
     }
-    if (_658)
+    if (_942)
     {
-        _658 = _656.w > 0.0;
+        _942 = _955.w > 0.0;
     }
     else
     {
-        _658 = false;
+        _942 = false;
     }
-    if (_658)
+    if (_942)
     {
-        float4 _936 = draw.viewProjection * float4(_1067, 0.0);
-        float2 _948 = ((_936.xy * _656.w) - (_656.xy * _936.w)) / draw.outline.yz;
-        float _949 = length(_948);
-        if (_949 > 9.9999999600419720025001879548654e-13)
+        float4 _1362 = draw.viewProjection * float4(_1559, 0.0);
+        float2 _1374 = ((_1362.xy * _955.w) - (_955.xy * _1362.w)) / draw.outline.yz;
+        float _1375 = length(_1374);
+        if (_1375 > 9.9999999600419720025001879548654e-13)
         {
-            float _659;
+            float _957;
             if (draw.outline.w > 0.0)
             {
-                _659 = precise::min(_656.w, draw.outline.w);
+                _957 = precise::min(_955.w, draw.outline.w);
             }
             else
             {
-                _659 = _656.w;
+                _957 = _955.w;
             }
-            float2 _981 = _656.xy + (((((_948 / float2(_949)) * draw.outline.x) * length(_1129)) * draw.outline.yz) * _659);
-            float4 _1159 = _656;
-            _1159.x = _981.x;
-            _1159.y = _981.y;
-            _656 = _1159;
+            float2 _1405 = _955.xy + (((((_1374 / float2(_1375)) * draw.outline.x) * length(in.input_normal)) * draw.outline.yz) * _957);
+            float4 _1651 = _955;
+            _1651.x = _1405.x;
+            _1651.y = _1405.y;
+            _955 = _1651;
         }
     }
-    out.gl_Position = _656;
-    out.entryPointParam_mesh3dVertex_worldPosition = _1066;
-    out.entryPointParam_mesh3dVertex_worldNormal = _1067;
-    out.entryPointParam_mesh3dVertex_texcoord = _1068;
-    out.entryPointParam_mesh3dVertex_vertexColor = _1069;
-    out.entryPointParam_mesh3dVertex_objectPosition = _1070;
-    out.entryPointParam_mesh3dVertex_texcoord1 = _1071;
-    out.entryPointParam_mesh3dVertex_texcoord2 = _1072;
-    out.entryPointParam_mesh3dVertex_texcoord3 = _1073;
-    out.entryPointParam_mesh3dVertex_worldTangent = _1074;
-    out.entryPointParam_mesh3dVertex_currClip = _1075;
-    out.entryPointParam_mesh3dVertex_prevClip = _1076;
+    out.gl_Position = _955;
+    out.entryPointParam_mesh3dVertex_worldPosition = _1558;
+    out.entryPointParam_mesh3dVertex_worldNormal = _1559;
+    out.entryPointParam_mesh3dVertex_texcoord = _1560;
+    out.entryPointParam_mesh3dVertex_vertexColor = _1561;
+    out.entryPointParam_mesh3dVertex_objectPosition = _1562;
+    out.entryPointParam_mesh3dVertex_texcoord1 = _1563;
+    out.entryPointParam_mesh3dVertex_texcoord2 = _1564;
+    out.entryPointParam_mesh3dVertex_texcoord3 = _1565;
+    out.entryPointParam_mesh3dVertex_worldTangent = _1566;
+    out.entryPointParam_mesh3dVertex_currClip = _1567;
+    out.entryPointParam_mesh3dVertex_prevClip = _1568;
     return out;
 }
 
