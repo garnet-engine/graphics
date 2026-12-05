@@ -836,7 +836,7 @@ module Garnet::Graphics
     # `(dx, dy, dz, has_normals)` and the next `rows_per_target` rows store
     # `(dnx, dny, dnz, 0)`.
     def morph_atlas_texture : Texture?
-      return nil if @morph_targets.empty?
+      return if @morph_targets.empty?
       @morph_atlas_texture ||= begin
         vcount = vertex_count
         width, rows_per_target, total_rows = morph_atlas_dimensions
