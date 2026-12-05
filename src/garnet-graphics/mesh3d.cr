@@ -6,10 +6,11 @@ module Garnet::Graphics
     Cutout
     Blend
     Additive
+    Multiply
 
     # True for alpha modes drawn in the translucent phase without opaque shadow casting.
     def translucent? : Bool
-      blend? || additive?
+      blend? || additive? || multiply?
     end
   end
 
@@ -164,6 +165,86 @@ module Garnet::Graphics
     end
   end
 
+  # A custom vertex program for 3D meshes, compiled from a Slang vertex entry
+  # point that imports `garnet.mesh3d` and outputs `Varyings`. Pairs with either
+  # the built-in `mesh3dFragment` or a custom `Fragment3D` on `Material3D#vertex`.
+  class Vertex3D
+    getter name : String
+    getter metal : String, metal_ios : String, metal_function : String
+    getter glsl : String, essl : String
+    getter hlsl : String
+    getter parameter_size : Int32
+    getter parameter_fields : Array(ShaderField)
+    @spirv : Bytes
+
+    def self.new(entry, parameters : P.class, *, metal : String? = nil, metal_ios : String? = nil,
+                 glsl : String? = nil, essl : String? = nil, hlsl : String? = nil) forall P
+      fields = P::FIELDS.map { |field| ShaderField.new(field.name, field.type, field.offset, field.count, field.attributes) }
+      new(entry, P::SIZE, fields, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl)
+    end
+
+    def self.new(entry, *, metal : String? = nil, metal_ios : String? = nil, glsl : String? = nil, essl : String? = nil,
+                 hlsl : String? = nil)
+      new(entry, 0, [] of ShaderField, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl)
+    end
+
+    protected def initialize(entry, @parameter_size : Int32, @parameter_fields : Array(ShaderField), *,
+                             metal : String?, metal_ios : String?, glsl : String?, essl : String?, hlsl : String?)
+      raise ArgumentError.new("#{entry.name} is a #{entry.stage} entry point, not a vertex one") unless entry.stage == :vertex
+      spirv = entry.spirv
+      if spirv.size < 20 || spirv.size % 4 != 0 || IO::ByteFormat::LittleEndian.decode(UInt32, spirv) != 0x07230203_u32
+        raise ArgumentError.new("Invalid SPIR-V in #{entry.name}")
+      end
+      raise ArgumentError.new("Shader parameter size must be a multiple of 16") unless parameter_size >= 0 && parameter_size % 16 == 0
+      @name = entry.name
+      @spirv = spirv.dup
+      @metal = metal || entry.metal
+      @metal_ios = metal_ios || entry.metal_ios
+      @metal_function = entry.metal_function
+      @glsl = glsl || entry.glsl
+      @essl = essl || entry.essl
+      @hlsl = hlsl || (entry.responds_to?(:hlsl) ? entry.hlsl : "")
+    end
+
+    def spirv : Bytes
+      @spirv.dup
+    end
+
+    def with_spirv(& : Bytes -> T) : T forall T
+      yield @spirv
+    end
+
+    def parameter_field?(name : String) : ShaderField?
+      parameter_fields.find(&.name.==(name))
+    end
+
+    def default_parameters : ShaderParameters?
+      ShaderParameters.zeroed(parameter_size) if parameter_size > 0
+    end
+  end
+
+  # One blend-shape / morph target delta stream attached to a `Mesh3D` for
+  # GPU or CPU morph deformation.
+  struct MorphTarget3D
+    getter position_deltas : Stream(Float32)
+    getter normal_deltas : Stream(Float32)?
+
+    def initialize(@position_deltas : Stream(Float32), @normal_deltas : Stream(Float32)? = nil)
+      unless @position_deltas.size > 0 && @position_deltas.size % 3 == 0 && @position_deltas.all?(&.finite?)
+        raise ArgumentError.new("MorphTarget3D requires finite XYZ position deltas")
+      end
+      if nd = @normal_deltas
+        unless nd.size == @position_deltas.size && nd.all?(&.finite?)
+          raise ArgumentError.new("MorphTarget3D normal deltas must match position deltas")
+        end
+      end
+    end
+
+    def vertex_count : Int32
+      @position_deltas.size // 3
+    end
+  end
+
   # A texture a `PhysicalMaterial3D` samples, with its sampler and the mesh
   # UV set (0-3, see `Mesh3D#uv_set`) it reads. A lightmap-style occlusion
   # map uses `uv_set: 1`; a mesh without that set falls back to set 0.
@@ -267,6 +348,8 @@ module Garnet::Graphics
     getter cutoff : Float32
     getter? unlit : Bool, double_sided : Bool, casts_shadow : Bool
     getter program : Fragment3D?
+    # Optional custom vertex shader replacing `mesh3dVertex`.
+    getter vertex : Vertex3D?
     getter physical : PhysicalMaterial3D?
     # The values of *program*'s parameter block; nil when it declares none.
     getter parameters : ShaderParameters?
@@ -294,7 +377,8 @@ module Garnet::Graphics
                    @casts_shadow = true, @physical = nil, outline_pixels : Number = 0_f32,
                    outline_distance : Number = 0_f32, soft_depth : Number = 0_f32,
                    reads_scene_depth : Bool = false, depth_write : Bool? = nil,
-                   @receives_planar_reflection = false, @uv_set = 0, @lightmap = nil)
+                   @receives_planar_reflection = false, @uv_set = 0, @lightmap = nil,
+                   @vertex : Vertex3D? = nil)
       Material3D.check_uv_set(uv_set)
       cutoff = cutoff.to_f32
       @cutoff = cutoff
@@ -310,7 +394,7 @@ module Garnet::Graphics
         raise ArgumentError.new("Expected a finite nonnegative soft depth fade distance")
       end
       if @reads_scene_depth && !@alpha.translucent?
-        raise ArgumentError.new("Scene depth sampling requires Alpha3D::Blend or Alpha3D::Additive")
+        raise ArgumentError.new("Scene depth sampling requires a translucent Alpha3D mode")
       end
       unless {tint.red, tint.green, tint.blue, tint.alpha, cutoff}.all?(&.finite?) &&
              0 <= tint.alpha <= 1 && 0 <= cutoff <= 1
@@ -339,11 +423,13 @@ module Garnet::Graphics
 
     private def check_parameters : Nil
       size = program.try(&.parameter_size) || 0
+      size = vertex.try(&.parameter_size) || 0 if size == 0
       if values = parameters
         raise ArgumentError.new("Shader parameters need a program that declares them") if size == 0
-        raise ArgumentError.new("#{program.not_nil!.name} takes #{size} bytes of parameters, not #{values.size}") unless values.size == size
+        owner_name = (program.try(&.parameter_size).try { |s| s > 0 ? program.not_nil!.name : nil }) || vertex.not_nil!.name
+        raise ArgumentError.new("#{owner_name} takes #{size} bytes of parameters, not #{values.size}") unless values.size == size
       elsif size > 0
-        @parameters = program.not_nil!.default_parameters
+        @parameters = program.try(&.default_parameters) || vertex.try(&.default_parameters)
       end
     end
 
@@ -352,7 +438,7 @@ module Garnet::Graphics
         casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
-        lightmap: lightmap)
+        lightmap: lightmap, vertex: vertex)
     end
 
     # This material drawn by fragment *program* with *parameters* (its defaults when nil).
@@ -361,7 +447,16 @@ module Garnet::Graphics
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
-        lightmap: lightmap)
+        lightmap: lightmap, vertex: vertex)
+    end
+
+    # This material deformed by custom vertex shader *vertex*.
+    def with_vertex(vertex : Vertex3D?) : self
+      self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
+        parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
+        lightmap: lightmap, vertex: vertex)
     end
 
     # This material lit by *lightmap* (nil removes it), as for each
@@ -371,7 +466,7 @@ module Garnet::Graphics
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
         outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
-        lightmap: lightmap)
+        lightmap: lightmap, vertex: vertex)
     end
 
     # True when the vertex stage draws this material as a screen-space outline shell.
@@ -571,14 +666,25 @@ module Garnet::Graphics
     # `MaterialMap3D#uv_set` pick the set each texture samples, and custom
     # fragment programs read them as `texcoord1`-`texcoord3`.
     getter extra_uvs : Array(Stream(Float32))
+    # Optional per-vertex MikkTSpace tangents (`tx, ty, tz, handedness` ±1.0).
+    # When supplied, 3D normal mapping uses this exact TBN basis instead of
+    # screen-space derivatives.
+    getter tangents : Stream(Float32)?
+    # Optional blend-shape / morph targets (up to `MAX_MORPH_TARGETS`).
+    getter morph_targets : Array(MorphTarget3D)
     getter bounds : Garnet::Math::Bounds3D
 
     # Most UV sets a mesh carries, counting `uvs`.
     MAX_UV_SETS = 4
+    # Most GPU morph targets supported per mesh.
+    MAX_MORPH_TARGETS = 8
 
     def initialize(@positions, @indices, @uvs = nil, @normals = nil, @colors = nil,
-                   extra_uvs : Enumerable(Stream(Float32)) = [] of Stream(Float32))
+                   extra_uvs : Enumerable(Stream(Float32)) = [] of Stream(Float32),
+                   @tangents : Stream(Float32)? = nil,
+                   morph_targets : Enumerable(MorphTarget3D) = [] of MorphTarget3D)
       @extra_uvs = extra_uvs.to_a
+      @morph_targets = morph_targets.to_a
       unless positions.size > 0 && positions.size % 3 == 0
         raise ArgumentError.new("3D mesh requires finite XYZ positions")
       end
@@ -605,11 +711,20 @@ module Garnet::Graphics
       if color = colors
         raise ArgumentError.new("Expected one finite RGBA colour per vertex") unless color.size == vertex_count * 4 && color.all?(&.finite?)
       end
+      if tangent = @tangents
+        raise ArgumentError.new("Expected one finite XYZW tangent per vertex") unless tangent.size == vertex_count * 4 && tangent.all?(&.finite?)
+      end
       unless @extra_uvs.empty?
         raise ArgumentError.new("Extra UV sets need a first UV set") unless uvs
         raise ArgumentError.new("A 3D mesh holds at most #{MAX_UV_SETS} UV sets") if @extra_uvs.size >= MAX_UV_SETS
         @extra_uvs.each do |set|
           raise ArgumentError.new("Expected one finite UV pair per vertex") unless set.size == vertex_count * 2 && set.all?(&.finite?)
+        end
+      end
+      unless @morph_targets.empty?
+        raise ArgumentError.new("A 3D mesh holds at most #{MAX_MORPH_TARGETS} morph targets") if @morph_targets.size > MAX_MORPH_TARGETS
+        @morph_targets.each do |target|
+          raise ArgumentError.new("MorphTarget3D vertex count must match mesh vertex count") unless target.vertex_count == vertex_count
         end
       end
     end
@@ -625,10 +740,76 @@ module Garnet::Graphics
       index > 0 ? extra_uvs[index - 1]? : nil
     end
 
-    # The same mesh with new positions (and normals), keeping indices, UV
-    # sets and colours. Used by CPU skinning and morph deformation.
-    def with_positions(positions : Stream(Float32), normals : Stream(Float32)? = @normals) : Mesh3D
-      Mesh3D.new(positions, indices, uvs, normals, colors, extra_uvs)
+    # The same mesh with new positions (and normals/tangents), keeping indices,
+    # UV sets, colours and morph targets. Used by CPU skinning and morph deformation.
+    def with_positions(positions : Stream(Float32), normals : Stream(Float32)? = @normals,
+                       tangents : Stream(Float32)? = @tangents) : Mesh3D
+      Mesh3D.new(positions, indices, uvs, normals, colors, extra_uvs, tangents, morph_targets)
+    end
+
+    # Evaluates weighted morph targets on the CPU, returning a deformed `Mesh3D`
+    # (used as fallback when a renderer does not evaluate morphs on the GPU).
+    def apply_morphs(weights : Indexable(Float32)) : Mesh3D
+      return self if @morph_targets.empty? || weights.empty?
+      count = {weights.size, @morph_targets.size}.min
+      active = false
+      count.times { |idx| active = true if weights[idx] != 0_f32 }
+      return self unless active
+
+      pos = positions.to_a
+      norm = normals.try(&.to_a)
+      count.times do |t_idx|
+        w = weights[t_idx]
+        next if w == 0_f32
+        target = @morph_targets[t_idx]
+        pd = target.position_deltas
+        pos.size.times { |i| pos[i] += pd[i] * w }
+        if norm && (nd = target.normal_deltas)
+          norm.size.times { |i| norm[i] += nd[i] * w }
+        end
+      end
+      if norm
+        vertex_count.times do |v_idx|
+          nx, ny, nz = norm[v_idx * 3], norm[v_idx * 3 + 1], norm[v_idx * 3 + 2]
+          len = ::Math.sqrt((nx * nx + ny * ny + nz * nz).to_f64).to_f32
+          if len > 1e-6_f32
+            inv = 1_f32 / len
+            norm[v_idx * 3] = nx * inv
+            norm[v_idx * 3 + 1] = ny * inv
+            norm[v_idx * 3 + 2] = nz * inv
+          end
+        end
+      end
+      Mesh3D.new(Stream(Float32).new(pos), indices, uvs, norm.try { |n| Stream(Float32).new(n) },
+        colors, extra_uvs, tangents)
+    end
+
+    # Packs all morph target position and normal deltas into a contiguous GPU
+    # storage buffer: per target `t`, `vertex_count` vec4 position deltas followed
+    # by `vertex_count` vec4 normal deltas (32 bytes per vertex per target).
+    def pack_morph_deltas : Bytes
+      return Bytes.empty if @morph_targets.empty?
+      vcount = vertex_count
+      bytes = Bytes.new(@morph_targets.size * vcount * 32)
+      @morph_targets.each_with_index do |target, t_idx|
+        pd = target.position_deltas
+        nd = target.normal_deltas
+        t_base = t_idx * vcount * 32
+        vcount.times do |v_idx|
+          off = t_base + v_idx * 32
+          IO::ByteFormat::LittleEndian.encode(pd[v_idx * 3], bytes[off, 4])
+          IO::ByteFormat::LittleEndian.encode(pd[v_idx * 3 + 1], bytes[off + 4, 4])
+          IO::ByteFormat::LittleEndian.encode(pd[v_idx * 3 + 2], bytes[off + 8, 4])
+          IO::ByteFormat::LittleEndian.encode(0_f32, bytes[off + 12, 4])
+          if nd
+            IO::ByteFormat::LittleEndian.encode(nd[v_idx * 3], bytes[off + 16, 4])
+            IO::ByteFormat::LittleEndian.encode(nd[v_idx * 3 + 1], bytes[off + 20, 4])
+            IO::ByteFormat::LittleEndian.encode(nd[v_idx * 3 + 2], bytes[off + 24, 4])
+          end
+          IO::ByteFormat::LittleEndian.encode(0_f32, bytes[off + 28, 4])
+        end
+      end
+      bytes
     end
 
     def vertex_count : Int32
@@ -636,8 +817,9 @@ module Garnet::Graphics
     end
 
     def upload_bytes : Int64
+      morph_floats = @morph_targets.sum(0_i64) { |t| t.position_deltas.size.to_i64 + (t.normal_deltas.try(&.size) || 0) }
       (positions.size.to_i64 + indices.size + (uvs.try(&.size) || 0) + (normals.try(&.size) || 0) + (colors.try(&.size) || 0) +
-        extra_uvs.sum(0_i64, &.size)) * 4
+        (tangents.try(&.size) || 0) + extra_uvs.sum(0_i64, &.size) + morph_floats) * 4
     end
   end
 
@@ -645,9 +827,14 @@ module Garnet::Graphics
   struct Draw3D
     getter mesh : Mesh3D
     getter transform : Garnet::Math::Mat4
+    # Previous frame's object-to-world transform for per-pixel motion vectors
+    # (defaults to `#transform` when nil).
+    getter previous_transform : Garnet::Math::Mat4?
     getter material : Material3D
     getter surface : Surface3D?
     getter skin : SkinPose3D?
+    # Optional blend-shape weights matching `mesh.morph_targets`.
+    getter morph_weights : Array(Float32)?
     getter? highlighted : Bool
 
     def initialize(mesh, transform = Garnet::Math::Mat4.identity, color : Garnet::Color = Garnet::Color::WHITE)
@@ -658,12 +845,24 @@ module Garnet::Graphics
     end
 
     def initialize(@mesh, @transform = Garnet::Math::Mat4.identity, *, @material : Material3D, @surface = nil, @skin = nil,
-                   @highlighted = false)
+                   @highlighted = false, @previous_transform : Garnet::Math::Mat4? = nil,
+                   morph_weights : Enumerable(Float32)? = nil)
       raise ArgumentError.new("3D draw requires a finite affine transform") unless transform.affine_3d?
+      if prev = @previous_transform
+        raise ArgumentError.new("3D draw previous_transform must be a finite affine transform") unless prev.affine_3d?
+      end
       raise ArgumentError.new("A textured 3D draw needs UVs") if (material.texture || surface || material.physical_maps.any?(&.itself) || material.lightmap) && !mesh.uvs
       raise ArgumentError.new("Choose either a 2D surface or a texture for a 3D draw") if material.texture && surface
       if pose = skin
         raise ArgumentError.new("Skin binding does not match the vertex count") unless pose.binding.joints.size == mesh.vertex_count * 4
+      end
+      if weights = morph_weights
+        arr = weights.to_a.dup
+        if arr.size > mesh.morph_targets.size
+          raise ArgumentError.new("Morph weights count (#{arr.size}) exceeds mesh morph targets (#{mesh.morph_targets.size})")
+        end
+        raise ArgumentError.new("Morph weights must be finite") unless arr.all?(&.finite?)
+        @morph_weights = arr
       end
     end
 

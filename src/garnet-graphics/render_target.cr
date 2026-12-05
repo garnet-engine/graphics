@@ -2,13 +2,31 @@ module Garnet::Graphics
   enum ColorFormat
     RGBA8
     RGBA16F
+    R8
+    RG8
+    RG16F
+    R11G11B10F
 
     def hdr? : Bool
-      self == RGBA16F
+      self == RGBA16F || self == RG16F || self == R11G11B10F
+    end
+
+    def channels : Int32
+      case self
+      when R8         then 1
+      when RG8, RG16F then 2
+      when R11G11B10F then 3
+      else                 4
+      end
     end
 
     def bytes_per_pixel : Int32
-      hdr? ? 8 : 4
+      case self
+      when R8                       then 1
+      when RG8                      then 2
+      when RGBA8, RG16F, R11G11B10F then 4
+      else                               8
+      end
     end
   end
 
