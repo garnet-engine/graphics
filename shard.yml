@@ -4,6 +4,9 @@ crystal: ">= 1.19.1"
 license: MIT
 description: Immutable graphics resources and value descriptions, independent of native backends
 dependencies:
+  garnet-reflect:
+    github: garnet-engine/reflect
+    branch: main
   garnet-jobs:
     github: garnet-engine/jobs
     branch: main
