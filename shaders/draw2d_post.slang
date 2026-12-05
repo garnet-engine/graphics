@@ -385,53 +385,112 @@ float4 upscaleFragment(Varyings input) : SV_Target {
 }
 
 // The number of lights (up to 8), the viewport size, 1 when a normal map
-// is bound as the mask, the ambient color, and per light: `lightPlacement`
-// (position, radius, height), `lightColor` (color, intensity) and
-// `lightShape` (direction, inner cone cosine, and the kind: below -1.5
-// directional, above 1.5 point, otherwise a spot whose outer cone cosine it
-// is).
+// is bound as the mask, the ambient color, occluder segment count (up to 64),
+// material parameters (hasSpecularMap, normalScale, shininess, shadowSoftness),
+// and per light: `lightPlacement` (position, radius, height), `lightColor`
+// (color, intensity), `lightShape` (direction, inner cone cosine, and the kind:
+// below -1.5 directional, above 1.5 point, otherwise a spot whose outer cone
+// cosine it is), `lightFlags` (x = castsShadows), plus up to 64 `occluders`
+// packed as (ax, ay, bx, by) in pixel coordinates.
 public struct Lighting2DParams {
     public float lightCount;
     public float2 viewport;
     public float normalMap;
     public float3 ambient;
+    public float occluderCount;
     public float4 lightPlacement[8];
     public float4 lightColor[8];
     public float4 lightShape[8];
+    public float4 materialParams;
+    public float4 lightFlags[8];
+    public float4 occluders[64];
 };
 
 [[vk::binding(4, 0)]] ConstantBuffer<Lighting2DParams> lighting2d;
 
+// Exact 2D segment-segment intersection test matching `Occluder2D.segments_intersect?`.
+bool occluderBlocksRay(float2 origin, float2 target, float2 segA, float2 segB) {
+    float2 ab = target - origin;
+    float2 cd = segB - segA;
+    float denom = ab.x * cd.y - ab.y * cd.x;
+    if (abs(denom) < 1e-5) return false;
+    float2 ac = segA - origin;
+    float t = (ac.x * cd.y - ac.y * cd.x) / denom;
+    float u = (ac.x * ab.y - ac.y * ab.x) / denom;
+    return t > 1e-4 && t < 1.0 - 1e-4 && u >= 0.0 && u <= 1.0;
+}
+
+float rayVisibility(float2 lightPos, float2 pixelPos, int occCount) {
+    for (int k = 0; k < 64; k++) {
+        if (k >= occCount) break;
+        float4 seg = lighting2d.occluders[k];
+        if (occluderBlocksRay(lightPos, pixelPos, seg.xy, seg.zw)) return 0.0;
+    }
+    return 1.0;
+}
+
+float shadowVisibility(float2 lightPos, float2 pixelPos, int occCount, float softness) {
+    if (occCount <= 0) return 1.0;
+    if (softness <= 0.0) return rayVisibility(lightPos, pixelPos, occCount);
+    float2 delta = pixelPos - lightPos;
+    float len = length(delta);
+    if (len < 1e-4) return 1.0;
+    float2 perp = float2(-delta.y, delta.x) * (softness / len);
+    float vis = 0.0;
+    vis += rayVisibility(lightPos - perp, pixelPos, occCount);
+    vis += rayVisibility(lightPos - perp * 0.5, pixelPos, occCount);
+    vis += rayVisibility(lightPos, pixelPos, occCount);
+    vis += rayVisibility(lightPos + perp * 0.5, pixelPos, occCount);
+    vis += rayVisibility(lightPos + perp, pixelPos, occCount);
+    return vis * 0.2;
+}
+
 // 2D dynamic lighting: shades 2D color buffer `image` with ambient plus up
-// to 8 point/spot/directional `Light2D` sources, optionally sampling a
-// tangent-space normal map bound as `maskImage`.
+// to 8 point/spot/directional `Light2D` sources, optional tangent-space
+// normal map (`maskImage`), optional specular map (`auxImage`), and analytic
+// GPU 2D shadow casting against up to 64 `Occluder2D` segments.
 float4 lighting2dResolve(float4 c, float2 uv) {
     if (c.a <= 0.0) return c;
     int count = clamp(int(lighting2d.lightCount + 0.5), 0, 8);
+    int occCount = clamp(int(lighting2d.occluderCount + 0.5), 0, 64);
     float2 worldPos = float2(uv.x * lighting2d.viewport.x, uv.y * lighting2d.viewport.y);
     float3 normal = float3(0.0, 0.0, 1.0);
     if (lighting2d.normalMap > 0.5) {
         float3 enc = sampleMask(uv).rgb * 2.0 - 1.0;
-        normal = normalize(float3(enc.x, enc.y, max(enc.z, 0.05)));
+        float nScale = lighting2d.materialParams.y;
+        normal = normalize(float3(enc.x * nScale, enc.y * nScale, max(enc.z, 0.05)));
     }
+    bool hasSpec = lighting2d.materialParams.x > 0.5;
+    float3 specMask = hasSpec ? sampleAux(uv).rgb : float3(0.0);
+    float shininess = max(lighting2d.materialParams.z, 1.0);
+    float shadowSoftness = max(lighting2d.materialParams.w, 0.0);
 
     float3 accum = lighting2d.ambient;
+    float3 specAccum = float3(0.0);
     for (int i = 0; i < 8; i++) {
         if (i >= count) break;
         float4 p0 = lighting2d.lightPlacement[i];
         float4 p1 = lighting2d.lightColor[i];
         float4 p2 = lighting2d.lightShape[i];
+        float castsShadows = lighting2d.lightFlags[i].x;
         // p2.w: < -1.5 => directional; >= -1.5 && <= 1.5 => spot (p2.w = outerCos); > 1.5 => point
         if (p2.w < -1.5) {
             float3 dir3 = normalize(float3(-p2.x, -p2.y, max(p0.w, 0.01)));
             float ndl = max(dot(normal, dir3), 0.0);
             accum += p1.rgb * (p1.w * ndl);
+            if (hasSpec && ndl > 0.0) {
+                float3 halfVec = normalize(dir3 + float3(0.0, 0.0, 1.0));
+                float spec = pow(max(dot(normal, halfVec), 0.0), shininess);
+                specAccum += p1.rgb * specMask * (p1.w * spec);
+            }
         } else {
             float2 delta = p0.xy - worldPos;
             float dist = length(delta);
             if (dist >= p0.z) continue;
+            float vis = castsShadows > 0.5 ? shadowVisibility(p0.xy, worldPos, occCount, shadowSoftness) : 1.0;
+            if (vis <= 0.0) continue;
             float atten = 1.0 - dist / max(p0.z, 1e-4);
-            atten *= atten;
+            atten *= atten * vis;
             if (p2.w <= 1.5 && dist > 1e-4) {
                 float2 toPixel = (worldPos - p0.xy) / dist;
                 float cosAng = dot(toPixel, normalize(p2.xy));
@@ -441,10 +500,15 @@ float4 lighting2dResolve(float4 c, float2 uv) {
             float3 dir3 = normalize(float3(delta.x, delta.y, max(p0.w, 0.01)));
             float ndl = max(dot(normal, dir3), 0.0);
             accum += p1.rgb * (p1.w * atten * ndl);
+            if (hasSpec && ndl > 0.0) {
+                float3 halfVec = normalize(dir3 + float3(0.0, 0.0, 1.0));
+                float spec = pow(max(dot(normal, halfVec), 0.0), shininess);
+                specAccum += p1.rgb * specMask * (p1.w * atten * spec);
+            }
         }
     }
     float3 straight = c.rgb / c.a;
-    return float4(straight * accum * c.a, c.a);
+    return float4((straight * accum + specAccum) * c.a, c.a);
 }
 
 [shader("fragment")]

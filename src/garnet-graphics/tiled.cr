@@ -1174,4 +1174,42 @@ module Garnet::Graphics
       end
     end
   end
+
+  # Default `Content::Importer` for Tiled maps (`.tmj`, `.tmx`). Validates the
+  # map structure on import and reports external `.tsj`/`.tsx` tileset sources
+  # as dependencies for hot-reload tracking.
+  class TiledMapImporter < Content::Importer
+    def kind : String
+      "tilemap"
+    end
+
+    def extensions : Array(String)
+      [".tmj", ".tmx"]
+    end
+
+    def import(source : Content::Source, settings : JSON::Any, output : IO) : Nil
+      bytes = source.open(&.getb_to_end)
+      Tiled::Map.load(Content::MemorySource.new(bytes)) do |external_path|
+        Tiled::Tileset.new(first_gid: 1, name: external_path, tile_width: 1, tile_height: 1, tile_count: 0, columns: 0)
+      end
+      output.write(bytes)
+    end
+
+    def dependencies(source : Content::Source, settings : JSON::Any) : Array(String)
+      deps = [] of String
+      Tiled::Map.load(source) do |external_path|
+        deps << external_path unless deps.includes?(external_path)
+        Tiled::Tileset.new(first_gid: 1, name: external_path, tile_width: 1, tile_height: 1, tile_count: 0, columns: 0)
+      end
+      deps
+    rescue
+      [] of String
+    end
+  end
+
+  TILED_MAP_IMPORTER     = TiledMapImporter.new
+  TILED_TILESET_IMPORTER = Content::Importer.loader("tileset", [".tsj", ".tsx"], Tiled::Tileset)
+
+  Content::Importer.register(TILED_MAP_IMPORTER)
+  Content::Importer.register(TILED_TILESET_IMPORTER)
 end

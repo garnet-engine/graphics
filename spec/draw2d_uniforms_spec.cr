@@ -87,7 +87,7 @@ describe G2D::Draw2DUniforms do
     end
     G2D::Draw2DUniforms::PARAMS_BINDING.should eq(4)
     Draw2DShaders::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[paint blend displacement colorMatrix blur
-      toneMap bloomThreshold bloomComposite colorLut vignette colorGrade])
+      toneMap bloomThreshold bloomComposite colorLut vignette colorGrade msdfText])
     G2D::Shaders::Draw2DPost::BINDINGS.select { |_, binding| binding == 4 }.keys.should eq(%w[depthOfFieldParams ssr taa upscale lighting2d motionBlur])
     Draw2DShaders::GL_BLOCKS.values.uniq!.should eq(["garnet_block2", "garnet_block4"])
     # One root signature: every program's registers are among Draw2D's.
@@ -101,7 +101,7 @@ describe G2D::Draw2DUniforms do
     Draw2DShaders::ENTRIES.map(&.name).should eq(["draw2dVertex", "draw2dFragment", "blendFragment", "displacementFragment",
                                                   "colorMatrixFragment", "blurFragment", "toneMapFragment", "antialiasFragment",
                                                   "bloomThresholdFragment", "bloomCompositeFragment", "colorLutFragment",
-                                                  "vignetteFragment", "colorGradeFragment", "presentVertex", "presentFragment"])
+                                                  "vignetteFragment", "colorGradeFragment", "msdfTextFragment", "presentVertex", "presentFragment"])
     G2D::Shaders::Draw2DPost::ENTRIES.map(&.name).should eq(["depthOfFieldFragment", "ssrFragment", "taaFragment",
                                                              "upscaleFragment", "lighting2dFragment", "motionBlurFragment"])
     entries = Draw2DShaders::ENTRIES.map(&.as(G2D::Draw2DEntry)) + G2D::Shaders::Draw2DPost::ENTRIES.map(&.as(G2D::Draw2DEntry))

@@ -1081,7 +1081,7 @@ module Garnet::Graphics
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         when ColorLUT
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
-        when SSRPass, TAAPass, MotionBlurPass, UpscalerPass, Lighting2DPass
+        when SSRPass, TAAPass, MotionBlurPass, UpscalerPass, Lighting2DPass, CanvasShaderPass, MsdfTextEffect
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         else
           raise ArgumentError.new("Unsupported image effect #{effect.class}")

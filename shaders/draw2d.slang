@@ -582,6 +582,66 @@ float4 colorGradeFragment(Varyings input) : SV_Target {
     return finishDraw(float4(straight * c.a, c.a), input);
 }
 
+public struct MsdfTextParams {
+    public float pxRange;
+    public float mode;
+    public float outlineWidth;
+    public float shadowSoftness;
+    public float4 outlineColor;
+    public float4 shadowColor;
+    public float2 shadowOffset;
+    public float2 atlasSize;
+};
+
+[[vk::binding(4, 0)]] ConstantBuffer<MsdfTextParams> msdfText;
+
+float msdfMedian(float r, float g, float b) {
+    return max(min(r, g), min(max(r, g), b));
+}
+
+float msdfScreenPxRange(float2 uv) {
+    float2 unitRange = float2(msdfText.pxRange) / max(msdfText.atlasSize, float2(1.0));
+    float2 screenTexSize = float2(1.0) / max(fwidth(uv), float2(1e-6));
+    return max(0.5 * dot(unitRange, screenTexSize), 1.0);
+}
+
+// Resolution-independent MSDF / SDF / MTSDF glyph rendering with optional
+// crisp outlines and soft drop shadows in one draw call.
+[shader("fragment")]
+float4 msdfTextFragment(Varyings input) : SV_Target {
+    float4 s = sampleImage(input.texcoord);
+    float sd = (msdfText.mode > 0.5 && msdfText.mode < 1.5) ? s.a : msdfMedian(s.r, s.g, s.b);
+    float screenPxRange = msdfScreenPxRange(input.texcoord);
+    float fillAlpha = clamp((sd - 0.5) * screenPxRange + 0.5, 0.0, 1.0);
+    float4 outColor = float4(draw.tint.rgb * draw.tint.a, draw.tint.a) * fillAlpha;
+
+    if (msdfText.outlineWidth > 0.0 && msdfText.outlineColor.a > 0.0) {
+        float outerSd = msdfText.mode > 1.5 ? s.a : sd;
+        float outlineEdge = clamp(0.5 - msdfText.outlineWidth, 0.0, 0.5);
+        float outlineAlpha = clamp((outerSd - outlineEdge) * screenPxRange + 0.5, 0.0, 1.0);
+        float4 outlinePremul = float4(msdfText.outlineColor.rgb * msdfText.outlineColor.a, msdfText.outlineColor.a) * outlineAlpha;
+        outColor = outColor + outlinePremul * (1.0 - outColor.a);
+    }
+
+    if (msdfText.shadowColor.a > 0.0) {
+        float2 shadowUv = input.texcoord - msdfText.shadowOffset;
+        float4 ss = sampleImage(shadowUv);
+        float shadowSd = msdfText.mode > 0.5 ? ss.a : msdfMedian(ss.r, ss.g, ss.b);
+        float blurScale = max(1.0, msdfText.shadowSoftness * screenPxRange);
+        float shadowAlpha = clamp((shadowSd - 0.5) * (screenPxRange / blurScale) + 0.5, 0.0, 1.0);
+        float4 shadowPremul = float4(msdfText.shadowColor.rgb * msdfText.shadowColor.a, msdfText.shadowColor.a) * shadowAlpha;
+        outColor = outColor + shadowPremul * (1.0 - outColor.a);
+    }
+
+    float coverage = draw.flags.z != 0.0 ? maskCoverage(input.maskcoord) : 1.0;
+    outColor.rgb = outColor.rgb * input.lightColor.rgb + (outColor.a - outColor.rgb) * input.darkColor;
+    outColor *= input.lightColor.a * coverage;
+    if (draw.sources.w != 0.0 && outColor.a > 0.0) {
+        outColor.rgb = encodeColor(clamp(outColor.rgb / outColor.a, 0.0, 1.0)) * outColor.a;
+    }
+    return outColor;
+}
+
 struct PresentVaryings {
     float4 position : SV_Position;
     [[vk::location(0)]] float2 uv : TEXCOORD0;

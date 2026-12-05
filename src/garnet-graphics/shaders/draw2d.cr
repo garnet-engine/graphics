@@ -114,6 +114,14 @@ module Garnet::Graphics::Shaders::Draw2D
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.glsl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/colorGradeFragment.hlsl") }})
+  MSDF_TEXT_FRAGMENT = Entry.new("msdfTextFragment", :fragment,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/msdfTextFragment.spv") }}.to_slice,
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/msdfTextFragment.metal") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/msdfTextFragment.ios.metal") }},
+    "msdfTextFragment",
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/msdfTextFragment.glsl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/msdfTextFragment.essl") }},
+    {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/msdfTextFragment.hlsl") }})
   PRESENT_VERTEX = Entry.new("presentVertex", :vertex,
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentVertex.spv") }}.to_slice,
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentVertex.metal") }},
@@ -131,7 +139,7 @@ module Garnet::Graphics::Shaders::Draw2D
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentFragment.essl") }},
     {{ read_file("#{__DIR__}/../../../shaders/generated/draw2d/presentFragment.hlsl") }})
 
-  ENTRIES = [DRAW2D_VERTEX, DRAW2D_FRAGMENT, BLEND_FRAGMENT, DISPLACEMENT_FRAGMENT, COLOR_MATRIX_FRAGMENT, BLUR_FRAGMENT, TONE_MAP_FRAGMENT, ANTIALIAS_FRAGMENT, BLOOM_THRESHOLD_FRAGMENT, BLOOM_COMPOSITE_FRAGMENT, COLOR_LUT_FRAGMENT, VIGNETTE_FRAGMENT, COLOR_GRADE_FRAGMENT, PRESENT_VERTEX, PRESENT_FRAGMENT]
+  ENTRIES = [DRAW2D_VERTEX, DRAW2D_FRAGMENT, BLEND_FRAGMENT, DISPLACEMENT_FRAGMENT, COLOR_MATRIX_FRAGMENT, BLUR_FRAGMENT, TONE_MAP_FRAGMENT, ANTIALIAS_FRAGMENT, BLOOM_THRESHOLD_FRAGMENT, BLOOM_COMPOSITE_FRAGMENT, COLOR_LUT_FRAGMENT, VIGNETTE_FRAGMENT, COLOR_GRADE_FRAGMENT, MSDF_TEXT_FRAGMENT, PRESENT_VERTEX, PRESENT_FRAGMENT]
 
   # Descriptor set 0 bindings. Metal buffer, texture and sampler indices equal these.
   BINDINGS = {
@@ -146,6 +154,7 @@ module Garnet::Graphics::Shaders::Draw2D
     "colorLut"       => 4,
     "vignette"       => 4,
     "colorGrade"     => 4,
+    "msdfText"       => 4,
     "image"          => 0,
     "maskImage"      => 1,
     "draw"           => 2,
@@ -168,6 +177,7 @@ module Garnet::Graphics::Shaders::Draw2D
     {"colorLut", :cbv, 4, 0},
     {"vignette", :cbv, 4, 0},
     {"colorGrade", :cbv, 4, 0},
+    {"msdfText", :cbv, 4, 0},
     {"image", :srv, 0, 0},
     {"image", :sampler, 0, 0},
     {"maskImage", :srv, 1, 0},
@@ -194,6 +204,7 @@ module Garnet::Graphics::Shaders::Draw2D
     "colorLut"       => "garnet_block4",
     "vignette"       => "garnet_block4",
     "colorGrade"     => "garnet_block4",
+    "msdfText"       => "garnet_block4",
   }
 
   # Packs `Draw2DPaint` in its std140 layout; upload `#bytes` to the uniform buffer.
@@ -797,6 +808,91 @@ module Garnet::Graphics::Shaders::Draw2D
     # Sets `bloomIntensity` (float).
     def bloom_intensity=(value : Float32) : Float32
       put(48, value)
+      value
+    end
+
+    private def write_vector(offset : Int32, value : Indexable(Float32), rows : Int32) : Nil
+      raise ArgumentError.new("Expected #{rows} components, not #{value.size}") unless value.size == rows
+      rows.times { |index| put(offset + index * 4, value[index]) }
+    end
+
+    private def put(offset : Int32, value : Float32 | Int32 | UInt32) : Nil
+      IO::ByteFormat::LittleEndian.encode(value, @bytes[offset, 4])
+    end
+  end
+
+  # Packs `MsdfTextParams` in its std140 layout; upload `#bytes` to the uniform buffer.
+  struct MsdfTextParams
+    SIZE = 64
+
+    FIELDS = [
+      Field.new("pxRange", "float", 0, nil, {} of String => Array(Float64 | String)),
+      Field.new("mode", "float", 4, nil, {} of String => Array(Float64 | String)),
+      Field.new("outlineWidth", "float", 8, nil, {} of String => Array(Float64 | String)),
+      Field.new("shadowSoftness", "float", 12, nil, {} of String => Array(Float64 | String)),
+      Field.new("outlineColor", "float4", 16, nil, {} of String => Array(Float64 | String)),
+      Field.new("shadowColor", "float4", 32, nil, {} of String => Array(Float64 | String)),
+      Field.new("shadowOffset", "float2", 48, nil, {} of String => Array(Float64 | String)),
+      Field.new("atlasSize", "float2", 56, nil, {} of String => Array(Float64 | String)),
+    ]
+
+    getter bytes : Bytes
+
+    def initialize
+      @bytes = Bytes.new(SIZE)
+    end
+
+    # Zeroes every field.
+    def clear : self
+      @bytes.fill(0_u8)
+      self
+    end
+
+    # Sets `pxRange` (float).
+    def px_range=(value : Float32) : Float32
+      put(0, value)
+      value
+    end
+
+    # Sets `mode` (float).
+    def mode=(value : Float32) : Float32
+      put(4, value)
+      value
+    end
+
+    # Sets `outlineWidth` (float).
+    def outline_width=(value : Float32) : Float32
+      put(8, value)
+      value
+    end
+
+    # Sets `shadowSoftness` (float).
+    def shadow_softness=(value : Float32) : Float32
+      put(12, value)
+      value
+    end
+
+    # Sets `outlineColor` (float4).
+    def outline_color=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(16, value, 4)
+      value
+    end
+
+    # Sets `shadowColor` (float4).
+    def shadow_color=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(32, value, 4)
+      value
+    end
+
+    # Sets `shadowOffset` (float2).
+    def shadow_offset=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(48, value, 2)
+      value
+    end
+
+    # Sets `atlasSize` (float2).
+    def atlas_size=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(56, value, 2)
       value
     end
 
