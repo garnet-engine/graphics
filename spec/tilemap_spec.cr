@@ -22,8 +22,17 @@ describe TileGraphics::TileMap do
     region = TileGraphics::TextureRegion.new(TileGraphics::Drawing.white)
     map = TileGraphics::TileMap.from_json(%({"width":3,"height":2,"tile_width":8,"tile_height":12,"layers":[[1,1,0,0,2,1]]}),
       {1 => TileGraphics::Tile.new(region, solid: true), 2 => TileGraphics::Tile.new(region)})
-    map.drawing.size.should eq(4)
-    map.drawing(columns: 0...1).size.should eq(1)
+    drawing = map.drawing
+    drawing.size.should eq(1)
+    quads = 0
+    drawing.first.as(TileGraphics::PrimitiveOp).primitive.each_draw { |draw| quads += draw.mesh.vertex_count // 4 }
+    quads.should eq(4)
+
+    sliced = map.drawing(columns: 0...1)
+    sliced.size.should eq(1)
+    sliced_quads = 0
+    sliced.first.as(TileGraphics::PrimitiveOp).primitive.each_draw { |draw| sliced_quads += draw.mesh.vertex_count // 4 }
+    sliced_quads.should eq(1)
     map.solid_bounds.should eq([{0, 0, 16, 12}, {16, 12, 8, 12}])
     map.solid_rects.map(&.to_a).should eq([[0, 0, 16, 12], [16, 12, 8, 12]].map(&.map(&.to_f32)))
   end

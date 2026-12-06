@@ -36,25 +36,65 @@ module Garnet::Graphics
     end
 
     # A caller may restrict extraction to visible columns and rows.
+    # Merges contiguous tiles sharing a texture per layer into batched meshes.
     def drawing(*, columns : Range(Int32, Int32) = 0...width, rows : Range(Int32, Int32) = 0...height,
                 sampler : Sampler = Sampler.new(filter: :nearest)) : Drawing
       left, right = clamp_range(columns, width)
       top, bottom = clamp_range(rows, height)
       Drawing.record do |canvas|
         @layers.each do |layer|
-          (top...bottom).each do |y|
-            (left...right).each do |x|
-              id = layer[y * width + x]
-              next if id == 0
-              canvas.save do
-                canvas.translate((x * tile_width).to_f32, (y * tile_height).to_f32)
-                canvas.scale(tile_width.to_f32, tile_height.to_f32)
-                canvas.draw_mesh(Drawing::QUAD, Material.new(@palette[id].region, sampler))
-              end
-            end
-          end
+          emit_batched_layer(canvas, layer, left, right, top, bottom, sampler)
         end
       end
+    end
+
+    private def emit_batched_layer(canvas : Recorder, layer : Array(Int32),
+                                   left : Int32, right : Int32, top : Int32, bottom : Int32,
+                                   sampler : Sampler) : Nil
+      current_texture : Texture? = nil
+      positions = [] of Float32
+      uvs = [] of Float32
+      indices = [] of UInt32
+
+      (top...bottom).each do |row|
+        (left...right).each do |col|
+          id = layer[row * width + col]
+          next if id == 0
+          region = @palette[id].region
+          if current_texture && !current_texture.resource.same?(region.texture.resource)
+            flush_tile_batch(canvas, current_texture, positions, uvs, indices, sampler)
+            current_texture = nil
+          end
+          current_texture ||= region.texture
+          append_tile_quad(positions, uvs, indices, (col * tile_width).to_f32, (row * tile_height).to_f32,
+            tile_width.to_f32, tile_height.to_f32, region)
+        end
+      end
+
+      flush_tile_batch(canvas, current_texture, positions, uvs, indices, sampler) if current_texture
+    end
+
+    private def append_tile_quad(positions : Array(Float32), uvs : Array(Float32), indices : Array(UInt32),
+                                 px : Float32, py : Float32, tw : Float32, th : Float32, region : TextureRegion) : Nil
+      base = (positions.size // 2).to_u32
+      positions << px << py << px << (py + th) << (px + tw) << py << (px + tw) << (py + th)
+      u0, v0 = region.uv(0_f32, 0_f32)
+      u1, v1 = region.uv(0_f32, 1_f32)
+      u2, v2 = region.uv(1_f32, 0_f32)
+      u3, v3 = region.uv(1_f32, 1_f32)
+      uvs << u0 << v0 << u1 << v1 << u2 << v2 << u3 << v3
+      indices << base << (base + 1_u32) << (base + 2_u32) << (base + 2_u32) << (base + 1_u32) << (base + 3_u32)
+    end
+
+    private def flush_tile_batch(canvas : Recorder, texture : Texture,
+                                 positions : Array(Float32), uvs : Array(Float32), indices : Array(UInt32),
+                                 sampler : Sampler) : Nil
+      return if indices.empty?
+      mesh = Mesh.new(Stream(Float32).new(positions.dup), Stream(Float32).new(uvs.dup), Stream(UInt32).new(indices.dup))
+      canvas.draw_mesh(mesh, Material.new(TextureRegion.new(texture), sampler))
+      positions.clear
+      uvs.clear
+      indices.clear
     end
 
     # Tile-space collision metadata as pixel rectangles, with adjacent cells merged.
