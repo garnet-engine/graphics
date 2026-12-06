@@ -21,7 +21,13 @@ module Garnet::Graphics
     # needs nothing bound at `PARAMS_BINDING`.
     getter params = Bytes.empty
 
+    # True when `#params` is the zeroed default `Draw2DPaint` block (no
+    # gradient, pattern, or effect), so renderers can bind a static zeroed
+    # uniform buffer once per pass instead of re-uploading per draw.
+    getter? default_paint_params = false
+
     @paint_block = Shaders::Draw2D::Draw2DPaint.new
+    @default_paint_bytes = Bytes.new(Shaders::Draw2D::Draw2DPaint::SIZE, 0_u8)
     @blend = Shaders::Draw2D::BlendParams.new
     @displacement = Shaders::Draw2D::DisplacementParams.new
     @color_matrix = Shaders::Draw2D::ColorMatrixParams.new
@@ -93,11 +99,13 @@ module Garnet::Graphics
       when Nil
         paint_params(material)
       when ToneMap
+        @default_paint_params = false
         block = @tone_map.clear
         block.exposure = effect.exposure
         block.curve = effect.mode.value.to_f32
         block.bytes
       when Vignette
+        @default_paint_params = false
         block = @vignette.clear
         color = effect.color
         block.color = StaticArray[color.red, color.green, color.blue]
@@ -106,46 +114,56 @@ module Garnet::Graphics
         block.roundness = effect.roundness
         block.bytes
       when Antialias
+        @default_paint_params = false
         Bytes.empty
       when ColorGrade
+        @default_paint_params = false
         unmasked(material, "Color grade") if effect.lut || effect.bloom
         color_grade_params(effect)
       when BlendPass
+        @default_paint_params = false
         unmasked(material, "Blend")
         block = @blend.clear
         block.mode = effect.mode.value.to_f32
         block.bytes
       when DisplacementPass
+        @default_paint_params = false
         unmasked(material, "Displacement")
         block = @displacement.clear
         block.red = StaticArray[effect.red.x, effect.red.y]
         block.green = StaticArray[effect.green.x, effect.green.y]
         block.bytes
       when ColorMatrix
+        @default_paint_params = false
         block = @color_matrix.clear
         block.coefficients = effect.values.each_slice(4).map { |row| StaticArray[row[0], row[1], row[2], row[3]] }.to_a
         block.bytes
       when BlurPass
+        @default_paint_params = false
         block = @blur.clear
         block.sigma = effect.sigma
         block.horizontal = flag(effect.horizontal?)
         block.spacing = effect.spacing
         block.bytes
       when BloomExtractPass
+        @default_paint_params = false
         block = @bloom_threshold.clear
         block.threshold = effect.threshold
         block.knee = effect.knee
         block.downsample = flag(effect.downsample?)
         block.bytes
       when BloomCombinePass
+        @default_paint_params = false
         unmasked(material, "Bloom")
         block = @bloom_composite.clear
         block.intensity = effect.intensity
         block.bytes
       when DepthOfField
+        @default_paint_params = false
         unmasked(material, "Depth-of-field")
         depth_of_field_params(effect)
       when ColorLUT
+        @default_paint_params = false
         unmasked(material, "Color LUT")
         block = @color_lut.clear
         block.size = effect.size.to_f32
@@ -153,9 +171,11 @@ module Garnet::Graphics
         block.srgb_input = flag(effect.srgb_input?)
         block.bytes
       when SSRPass
+        @default_paint_params = false
         unmasked(material, "SSR")
         ssr_params(effect)
       when TAAPass
+        @default_paint_params = false
         unmasked(material, "TAA")
         block = @taa.clear
         cfg = effect.settings
@@ -166,6 +186,7 @@ module Garnet::Graphics
         block.motion = StaticArray[effect.motion_u, effect.motion_v]
         block.bytes
       when MotionBlurPass
+        @default_paint_params = false
         unmasked(material, "Motion blur")
         block = @motion_blur.clear
         cfg = effect.settings
@@ -174,17 +195,21 @@ module Garnet::Graphics
         block.samples = cfg.samples.to_f32
         block.bytes
       when UpscalerPass
+        @default_paint_params = false
         block = @upscale.clear
         cfg = effect.settings
         block.sharpness = cfg.sharpness
         block.mode = cfg.mode.value.to_f32
         block.bytes
       when Lighting2DPass
+        @default_paint_params = false
         unmasked(material, "Lighting2D") if effect.normal_map
         lighting_2d_params(effect)
       when MsdfTextEffect
+        @default_paint_params = false
         msdf_text_params(effect, material)
       when CanvasShaderPass
+        @default_paint_params = false
         unmasked(material, "CanvasShader") if effect.secondary
         effect.parameter_bytes
       else
@@ -193,6 +218,11 @@ module Garnet::Graphics
     end
 
     private def paint_params(material : Material) : Bytes
+      if material.gradient.nil? && material.pattern.nil?
+        @default_paint_params = true
+        return @default_paint_bytes
+      end
+      @default_paint_params = false
       block = @paint_block.clear
       gradient_params(block, material.gradient)
       if pattern = material.pattern

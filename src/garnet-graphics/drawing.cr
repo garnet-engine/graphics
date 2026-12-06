@@ -892,16 +892,46 @@ module Garnet::Graphics
       # Process the subtree in its own segment so advanced compositing sees
       # the same transparent backdrop as a masked layer and retains any
       # offscreen inputs it needs until the parent pass consumes the draws.
-      local = [] of Draw
+      start = draws.size
       local_mark = transient_targets.checkpoint
-      append_drawing(operation.content, target, projection, local, pixel_scale, local_mark)
-      collapse_segment(local, target, local_mark) unless local.all?(&.blend.source_over?)
-      local.each do |draw|
-        clip = draw.drawing_scissor.try(&.intersect(scissor)) || scissor
-        next if clip.empty?
-        draw.drawing_scissor = clip
-        draws << draw
+      append_drawing(operation.content, target, projection, draws, pixel_scale, local_mark)
+      has_special_blend = false
+      i = start
+      while i < draws.size
+        unless draws[i].blend.source_over?
+          has_special_blend = true
+          break
+        end
+        i += 1
       end
+      if has_special_blend
+        local = acquire_draw_list
+        begin
+          j = start
+          while j < draws.size
+            local << draws[j]
+            j += 1
+          end
+          draws.truncate(0, start)
+          collapse_segment(local, target, local_mark)
+          local.each { |draw| draws << draw }
+        ensure
+          release_draw_list(local)
+        end
+      end
+      write = start
+      read = start
+      while read < draws.size
+        draw = draws[read]
+        clip = draw.drawing_scissor.try(&.intersect(scissor)) || scissor
+        unless clip.empty?
+          draw.drawing_scissor = clip
+          draws[write] = draw
+          write += 1
+        end
+        read += 1
+      end
+      draws.truncate(0, write) if write < draws.size
     end
 
     # Each operation kind with temporaries of its own is appended out of line:

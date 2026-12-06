@@ -35,6 +35,19 @@ private def nested_clips(depth : Int32) : Garnet::Graphics::Drawing
   drawing
 end
 
+private class ScissorDrawingRenderer < StackDrawingRenderer
+  getter recorded_draws = [] of Garnet::Graphics::Draw
+
+  private def supports_drawing_scissor? : Bool
+    true
+  end
+
+  private def render_into(draws : Enumerable(Garnet::Graphics::Draw), target : Garnet::Graphics::RenderTarget, destination : Garnet::Graphics::Texture?)
+    @recorded_draws = draws.to_a.dup
+    super
+  end
+end
+
 it "renders deeply nested clips on a secondary thread's small stack" do
   # Secondary threads get 512 KB of stack on macOS. The editor renders its UI
   # on one, and an inlined dispatcher used about 80 KB per clip level.
@@ -47,4 +60,32 @@ it "renders deeply nested clips on a secondary thread's small stack" do
   end
   thread.join
   done.receive.should be > 24
+end
+
+it "intersects nested rectangular clips into a single scissored pass and drops empty intersections" do
+  renderer = ScissorDrawingRenderer.new
+  quad = Garnet::Graphics::Drawing.record do |canvas|
+    canvas.draw_mesh(Garnet::Graphics::Drawing.quad, Garnet::Graphics::Material.new(Garnet::Graphics::TextureRegion.new(Garnet::Graphics::Drawing.white)))
+  end
+  inner = Garnet::Graphics::RectangleClipOp.new(
+    quad,
+    Garnet::Graphics::RectangleClip.new(10_f32, 10_f32),
+    Garnet::Math::Mat4.translation(Garnet::Math::Vec3.new(6_f32, 4_f32, 0_f32)))
+  outer = Garnet::Graphics::RectangleClipOp.new(
+    Garnet::Graphics::Drawing.adopt([inner.as(Garnet::Graphics::DrawingOp)]),
+    Garnet::Graphics::RectangleClip.new(12_f32, 12_f32),
+    Garnet::Math::Mat4.identity)
+  disjoint_inner = Garnet::Graphics::RectangleClipOp.new(
+    quad,
+    Garnet::Graphics::RectangleClip.new(4_f32, 4_f32),
+    Garnet::Math::Mat4.translation(Garnet::Math::Vec3.new(20_f32, 20_f32, 0_f32)))
+  disjoint_outer = Garnet::Graphics::RectangleClipOp.new(
+    Garnet::Graphics::Drawing.adopt([disjoint_inner.as(Garnet::Graphics::DrawingOp)]),
+    Garnet::Graphics::RectangleClip.new(12_f32, 12_f32),
+    Garnet::Math::Mat4.identity)
+  drawing = Garnet::Graphics::Drawing.adopt([outer.as(Garnet::Graphics::DrawingOp), disjoint_outer.as(Garnet::Graphics::DrawingOp)])
+  renderer.render(drawing, Garnet::Graphics::RenderTarget.new(24, 24), samples: 1)
+  renderer.submissions.should eq(1)
+  renderer.recorded_draws.size.should eq(1)
+  renderer.recorded_draws.first.drawing_scissor.should eq(Garnet::Graphics::DrawingScissor.new(6, 4, 12, 12))
 end
