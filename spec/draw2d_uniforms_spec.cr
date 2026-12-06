@@ -61,8 +61,12 @@ describe G2D::Draw2DUniforms do
     stops = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(1, Garnet::Color::BLACK)]
     uniforms = G2D::Draw2DUniforms.new
     uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material(gradient: G2D::LinearGradient.new(0, 0, 10, 0, stops))), G2D::ImageInfo.new(1, 1))
+    uniforms.default_paint_params?.should be_false
     uniforms.draw(G2D::Draw.new(G2D::Drawing::QUAD, white_material), G2D::ImageInfo.new(1, 1))
+    uniforms.default_paint_params?.should be_true
     uniforms.params.all?(&.zero?).should be_true
+    uniforms.params(white_material(effect: G2D::ToneMap.new))
+    uniforms.default_paint_params?.should be_false
   end
 
   it "rejects coverage masks on effects that read the backdrop" do
