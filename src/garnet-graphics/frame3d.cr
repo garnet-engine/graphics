@@ -810,6 +810,7 @@ module Garnet::Graphics
       other.probe_volume = @probe_volume
       other.reflection_probe = @reflection_probe
       other.reflection_probes = @reflection_probes
+      other.cluster_grid = @cluster_grid
       other.local_shadow_atlas = @local_shadow_atlas
       other.motion_blur = @motion_blur
       other.planar_reflection = @planar_reflection
@@ -914,6 +915,8 @@ module Garnet::Graphics
     property reflection_probe : ReflectionProbe3D? = nil
     # Optional set of local box-projected reflection probes.
     property reflection_probes : ReflectionProbeSet3D? = nil
+    # Optional Forward+ view-frustum cluster grid for extra lights (`> 8`).
+    property cluster_grid : ClusterGrid3D? = nil
     # Optional subdivided local shadow atlas for point/spot shadow casters.
     property local_shadow_atlas : LocalShadowAtlas? = nil
     # Optional per-pixel camera/object motion blur post pass.

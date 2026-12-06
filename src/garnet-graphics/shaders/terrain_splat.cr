@@ -37,6 +37,8 @@ module Garnet::Graphics::Shaders::TerrainSplat
     "probeVolumeImage"     => 11,
     "clusterDataImage"     => 12,
     "morphTargetsImage"    => 13,
+    "reflectionProbeImage" => 14,
+    "clusterGridImage"     => 15,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
@@ -69,6 +71,10 @@ module Garnet::Graphics::Shaders::TerrainSplat
     {"clusterDataImage", :sampler, 12, 0},
     {"morphTargetsImage", :srv, 13, 0},
     {"morphTargetsImage", :sampler, 13, 0},
+    {"reflectionProbeImage", :srv, 14, 0},
+    {"reflectionProbeImage", :sampler, 14, 0},
+    {"clusterGridImage", :srv, 15, 0},
+    {"clusterGridImage", :sampler, 15, 0},
   ]
 
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each
@@ -136,7 +142,7 @@ module Garnet::Graphics::Shaders::TerrainSplat
 
   # Packs `Draw3D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw3D
-    SIZE = 12592
+    SIZE = 12656
 
     FIELDS = [
       Field.new("viewProjection", "float4x4", 0, nil, {} of String => Array(Float64 | String)),
@@ -176,6 +182,10 @@ module Garnet::Graphics::Shaders::TerrainSplat
       Field.new("reflectionOrigin", "float4", 12528, nil, {} of String => Array(Float64 | String)),
       Field.new("morphWeights", "float4", 12544, 2, {} of String => Array(Float64 | String)),
       Field.new("morphParams", "float4", 12576, nil, {} of String => Array(Float64 | String)),
+      Field.new("clusterGridParams", "float4", 12592, nil, {} of String => Array(Float64 | String)),
+      Field.new("clusterDepthParams", "float4", 12608, nil, {} of String => Array(Float64 | String)),
+      Field.new("clusterViewZ", "float4", 12624, nil, {} of String => Array(Float64 | String)),
+      Field.new("instanceParams", "float4", 12640, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -490,6 +500,30 @@ module Garnet::Graphics::Shaders::TerrainSplat
     # Sets `morphParams` (float4).
     def morph_params=(value : Indexable(Float32)) : Indexable(Float32)
       write_vector(12576, value, 4)
+      value
+    end
+
+    # Sets `clusterGridParams` (float4).
+    def cluster_grid_params=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12592, value, 4)
+      value
+    end
+
+    # Sets `clusterDepthParams` (float4).
+    def cluster_depth_params=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12608, value, 4)
+      value
+    end
+
+    # Sets `clusterViewZ` (float4).
+    def cluster_view_z=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12624, value, 4)
+      value
+    end
+
+    # Sets `instanceParams` (float4).
+    def instance_params=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12640, value, 4)
       value
     end
 

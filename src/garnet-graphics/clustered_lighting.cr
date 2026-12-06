@@ -1,6 +1,8 @@
 require "garnet-math"
 require "./environment3d"
 require "./compute"
+require "./half_float"
+require "./texture"
 require "./shaders/cluster_cull"
 
 module Garnet::Graphics
@@ -27,10 +29,15 @@ module Garnet::Graphics
     getter near : Float32 = 0.1_f32
     getter far : Float32 = 100_f32
     getter light_count : Int32 = 0
+    # Third row of the view matrix passed to `#assign` / `#assign_extra`,
+    # allowing the fragment shader to compute view-space depth as
+    # `-dot(view_z_row, float4(worldPos, 1.0))`.
+    getter view_z_row : StaticArray(Float32, 4) = StaticArray[0_f32, 0_f32, 1_f32, 0_f32]
     @cluster_offsets : Array(UInt32)
     @cluster_counts : Array(UInt32)
     @light_indices : Array(UInt32)
     @packed_lights : Bytes = Bytes.empty
+    @atlas_texture : Texture? = nil
 
     def initialize(@tiles_x : Int32 = DEFAULT_TILES_X, @tiles_y : Int32 = DEFAULT_TILES_Y,
                    @slices_z : Int32 = DEFAULT_SLICES_Z, @max_lights_per_cluster : Int32 = 64)
@@ -58,11 +65,59 @@ module Garnet::Graphics
         raise ArgumentError.new("Expected finite frustum near/far with 0 < near < far")
       end
       inv_proj = projection.inverse? || raise ArgumentError.new("Projection matrix must be invertible")
+      @view_z_row = StaticArray[view[2, 0], view[2, 1], view[2, 2], view[2, 3]]
+      @atlas_texture = nil
       @light_count = {lights.size, Environment3D::MAX_LIGHTS}.min
       view_lights = transform_lights_to_view(lights, view, @light_count)
       @packed_lights = pack_view_lights(lights, view_lights, shadow_slots)
       bin_clusters(view_lights, inv_proj)
       self
+    end
+
+    # Bins the extra lights beyond `Environment3D::UNIFORM_MAX_LIGHTS` (the
+    # lights stored in `clusterDataImage`) into this cluster grid so
+    # `mesh3d.slang` evaluates only the extra lights overlapping each pixel's
+    # frustum cluster.
+    def assign_extra(environment : Environment3D, view : Garnet::Math::Mat4, projection : Garnet::Math::Mat4, *,
+                     near : Number, far : Number) : self
+      all = environment.lights
+      extra = all.size > Environment3D::UNIFORM_MAX_LIGHTS ? all[Environment3D::UNIFORM_MAX_LIGHTS..] : [] of Light3D
+      assign(extra, view, projection, near: near, far: far)
+    end
+
+    # `1 / log(far / near)` precomputed for fragment-stage exponential-Z slicing.
+    def inv_log_ratio : Float32
+      ratio = ::Math.log(@far.to_f64 / @near.to_f64)
+      ratio > 1e-9 ? (1.0 / ratio).to_f32 : 0_f32
+    end
+
+    # Packs the cluster light lists into a linear `RGBA16F` lookup texture
+    # (`clusterGridImage` at binding 15):
+    # - height = `cluster_count` (row `c` = cluster `(tx, ty, sz)`)
+    # - width  = `1 + (max_lights_per_cluster + 3) // 4`
+    # - col 0: `(count, 0, 0, 0)`
+    # - col `1 + k`: 4 extra-light indices in `.rgba` (exact integer values in FP16).
+    def atlas_texture_data : TextureData
+      cols = 1 + (@max_lights_per_cluster + 3) // 4
+      rows = cluster_count
+      floats = Array(Float32).new(cols * rows * 4, 0_f32)
+      rows.times do |c_idx|
+        count = @cluster_counts[c_idx].to_i
+        offset = @cluster_offsets[c_idx].to_i
+        row_base = c_idx * cols * 4
+        floats[row_base] = count.to_f32
+        count.times do |slot|
+          col = 1 + (slot >> 2)
+          lane = slot & 3
+          floats[row_base + col * 4 + lane] = @light_indices[offset + slot].to_f32
+        end
+      end
+      TextureData.new(TextureFormat::RGBA16F, cols, rows, [HalfFloat.pack(floats)], color_space: ColorSpace::Linear)
+    end
+
+    # Cached GPU lookup texture for this grid's latest `#assign` / `#assign_extra`.
+    def atlas_texture : Texture
+      @atlas_texture ||= Texture.new(atlas_texture_data)
     end
 
     # Builds a GPU `ComputePass` that runs `shaders/cluster_cull.slang` on

@@ -23,7 +23,9 @@ module Garnet::Graphics
               previous_view_projection : Garnet::Math::Mat4? = nil,
               probe_volume : ProbeVolume3D? = nil, probe_bottom_up : Bool = false,
               extra_light_count : Int32 = 0, extra_lights_bottom_up : Bool = false,
-              reflection_probe : ReflectionProbe3D? = nil, morph_bottom_up : Bool = false) : self
+              reflection_probe : ReflectionProbe3D? = nil, reflection_probe_bottom_up : Bool = false,
+              morph_bottom_up : Bool = false,
+              cluster_grid : ClusterGrid3D? = nil, cluster_grid_bottom_up : Bool = false) : self
       block.view_projection = view_projection
       block.previous_view_projection = previous_view_projection || view_projection
       vectors(environment, 23) { |index, vector| block.set_environment(index, vector) }
@@ -64,6 +66,7 @@ module Garnet::Graphics
       end
       block.cluster_params = StaticArray[extra_light_count.clamp(0, 248).to_f32, flag(extra_lights_bottom_up),
         flag(refl_cube), flag(morph_bottom_up)]
+      pack_cluster_grid(cluster_grid, extra_light_count, cluster_grid_bottom_up, reflection_probe_bottom_up)
       @shadow_bottom_up = shadow_bottom_up
       @debug_view = debug_view
       self
@@ -83,10 +86,14 @@ module Garnet::Graphics
     def draw(batch : DrawBatch3D, *, uvs : Bool, uv_sets : Int32? = nil, normals : Bool, colors : Bool, premultiplied : Bool,
              base_bottom_up : Bool, map_flags : Indexable(Float32), outline : Indexable(Float32),
              scene_depth_params : Indexable(Float32), lightmap_bottom_up : Bool = false,
-             tangents : Bool = false, previous_model : Garnet::Math::Mat4? = nil) : Bytes
+             tangents : Bool = false, previous_model : Garnet::Math::Mat4? = nil,
+             instance_buffer : Bool = false) : Bytes
       draw = batch.draw
       material = draw.material
-      batch.each_transform { |matrix, index| block.set_models(index, matrix) if index < DrawBatch3D::MAX_INSTANCES }
+      unless instance_buffer
+        batch.each_transform { |matrix, index| block.set_models(index, matrix) if index < DrawBatch3D::MAX_INSTANCES }
+      end
+      block.instance_params = vec4(flag(instance_buffer), 0_f32, 0_f32, 0_f32)
       block.previous_model = previous_model || draw.previous_transform || draw.transform
       block.probe_grid = StaticArray[@probe_grid[0], @probe_grid[1], @probe_grid[2], flag(tangents)]
       tint = material.tint
@@ -118,6 +125,19 @@ module Garnet::Graphics
       skin.try &.each_matrix { |matrix, index| block.set_joints(index, matrix) }
       pack_morphs(draw)
       block.bytes
+    end
+
+    private def pack_cluster_grid(grid : ClusterGrid3D?, extra_light_count : Int32,
+                                  grid_bottom_up : Bool, reflection_probe_bottom_up : Bool) : Nil
+      if grid && extra_light_count > 0 && grid.light_count > 0
+        block.cluster_grid_params = vec4(grid.tiles_x.to_f32, grid.tiles_y.to_f32, grid.slices_z.to_f32, 1_f32)
+        block.cluster_depth_params = vec4(grid.near, grid.inv_log_ratio, flag(grid_bottom_up), flag(reflection_probe_bottom_up))
+        block.cluster_view_z = grid.view_z_row
+      else
+        block.cluster_grid_params = StaticArray(Float32, 4).new(0_f32)
+        block.cluster_depth_params = vec4(0_f32, 0_f32, 0_f32, flag(reflection_probe_bottom_up))
+        block.cluster_view_z = StaticArray(Float32, 4).new(0_f32)
+      end
     end
 
     private def pack_morphs(draw : Draw3D) : Nil

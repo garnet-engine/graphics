@@ -77,6 +77,10 @@ cbuffer Draw3D_std140 : register(b2, space0)
     float4 draw_reflectionOrigin : packoffset(c783);
     _Array_std140_vector_float_4_2 draw_morphWeights : packoffset(c784);
     float4 draw_morphParams : packoffset(c786);
+    float4 draw_clusterGridParams : packoffset(c787);
+    float4 draw_clusterDepthParams : packoffset(c788);
+    float4 draw_clusterViewZ : packoffset(c789);
+    float4 draw_instanceParams : packoffset(c790);
 };
 
 cbuffer StylizedLitParameters_std140 : register(b9, space0)

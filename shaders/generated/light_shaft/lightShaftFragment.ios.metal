@@ -82,6 +82,10 @@ struct Draw3D_std140
     float4 reflectionOrigin;
     _Array_std140_vector_float_4_2 morphWeights;
     float4 morphParams;
+    float4 clusterGridParams;
+    float4 clusterDepthParams;
+    float4 clusterViewZ;
+    float4 instanceParams;
 };
 
 struct LightShaftParameters_std140

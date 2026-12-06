@@ -38,7 +38,7 @@ struct _Array_std140_vector_float_4_2
     float4 data[2];
 };
 
-static float _1655;
+static float _1726;
 
 cbuffer Draw3D_std140 : register(b2, space0)
 {
@@ -79,6 +79,10 @@ cbuffer Draw3D_std140 : register(b2, space0)
     float4 draw_reflectionOrigin : packoffset(c783);
     _Array_std140_vector_float_4_2 draw_morphWeights : packoffset(c784);
     float4 draw_morphParams : packoffset(c786);
+    float4 draw_clusterGridParams : packoffset(c787);
+    float4 draw_clusterDepthParams : packoffset(c788);
+    float4 draw_clusterViewZ : packoffset(c789);
+    float4 draw_instanceParams : packoffset(c790);
 };
 
 Texture2D<float4> morphTargetsImage : register(t13, space0);
@@ -97,6 +101,10 @@ static float2 input_uv1;
 static float2 input_uv2;
 static float2 input_uv3;
 static float4 input_tangent;
+static float4 input_instanceCol0;
+static float4 input_instanceCol1;
+static float4 input_instanceCol2;
+static float4 input_instanceCol3;
 static float3 entryPointParam_mesh3dVertex_worldPosition;
 static float3 entryPointParam_mesh3dVertex_worldNormal;
 static float2 entryPointParam_mesh3dVertex_texcoord;
@@ -121,6 +129,10 @@ struct SPIRV_Cross_Input
     float2 input_uv2 : TEXCOORD7;
     float2 input_uv3 : TEXCOORD8;
     float4 input_tangent : TEXCOORD9;
+    float4 input_instanceCol0 : TEXCOORD10;
+    float4 input_instanceCol1 : TEXCOORD11;
+    float4 input_instanceCol2 : TEXCOORD12;
+    float4 input_instanceCol3 : TEXCOORD13;
     uint gl_VertexIndex : SV_VertexID;
     uint gl_InstanceIndex : SV_InstanceID;
 };
@@ -143,348 +155,358 @@ struct SPIRV_Cross_Output
 
 void vert_main()
 {
-    uint _41 = uint(gl_InstanceIndex);
-    float2 _1620 = input_uv;
-    float4 _1622 = input_jointIndices;
-    float4 _1623 = input_jointWeights;
-    float4 _1624 = input_color;
-    float2 _1625 = input_uv1;
-    float2 _1626 = input_uv2;
-    float2 _1627 = input_uv3;
-    float4 _1628 = input_tangent;
-    int _968 = int(draw_morphParams.x + 0.5f);
-    bool _942;
-    float3 _943;
-    float3 _944;
-    float3 _945;
-    if (_968 > 0)
+    float2 _1683 = input_uv;
+    float4 _1685 = input_jointIndices;
+    float4 _1686 = input_jointWeights;
+    float4 _1687 = input_color;
+    float2 _1688 = input_uv1;
+    float2 _1689 = input_uv2;
+    float2 _1690 = input_uv3;
+    float4 _1691 = input_tangent;
+    float4 _1692 = input_instanceCol0;
+    float4 _1693 = input_instanceCol1;
+    float4 _1694 = input_instanceCol2;
+    float4 _1695 = input_instanceCol3;
+    int _1010 = int(draw_morphParams.x + 0.5f);
+    bool _984;
+    float3 _985;
+    float3 _986;
+    float3 _987;
+    if (_1010 > 0)
     {
-        int _975 = max(int(draw_morphParams.y + 0.5f), 1);
-        int _980 = max(int(draw_morphParams.z + 0.5f), 1);
-        int _985 = max(int(draw_morphParams.w + 0.5f), 1);
-        int _987 = gl_VertexIndex - _975 * (gl_VertexIndex / _975);
-        int _988 = gl_VertexIndex / _975;
-        bool _992 = draw_clusterParams.w > 0.5f;
-        _942 = false;
-        int _946 = 0;
-        _943 = input_position;
-        _944 = input_normal;
-        int _947;
-        bool _948;
-        bool _949;
-        int _950;
-        float _1416;
+        int _1017 = max(int(draw_morphParams.y + 0.5f), 1);
+        int _1022 = max(int(draw_morphParams.z + 0.5f), 1);
+        int _1027 = max(int(draw_morphParams.w + 0.5f), 1);
+        int _1029 = gl_VertexIndex - _1017 * (gl_VertexIndex / _1017);
+        int _1030 = gl_VertexIndex / _1017;
+        bool _1034 = draw_clusterParams.w > 0.5f;
+        _984 = false;
+        int _988 = 0;
+        _985 = input_position;
+        _986 = input_normal;
+        int _989;
+        bool _990;
+        bool _991;
+        int _992;
+        float _1475;
         for (;;)
         {
-            bool _995_ladder_break = false;
+            bool _1037_ladder_break = false;
             do
             {
-                if (!(_946 < 8))
+                if (!(_988 < 8))
                 {
-                    _995_ladder_break = true;
+                    _1037_ladder_break = true;
                     break;
                 }
-                if (_946 >= _968)
+                if (_988 >= _1010)
                 {
-                    _995_ladder_break = true;
+                    _1037_ladder_break = true;
                     break;
                 }
                 do
                 {
-                    if (_946 == 0)
+                    if (_988 == 0)
                     {
-                        _1416 = draw_morphWeights.data[0].x;
+                        _1475 = draw_morphWeights.data[0].x;
                         break;
                     }
-                    if (_946 == 1)
+                    if (_988 == 1)
                     {
-                        _1416 = draw_morphWeights.data[0].y;
+                        _1475 = draw_morphWeights.data[0].y;
                         break;
                     }
-                    if (_946 == 2)
+                    if (_988 == 2)
                     {
-                        _1416 = draw_morphWeights.data[0].z;
+                        _1475 = draw_morphWeights.data[0].z;
                         break;
                     }
-                    if (_946 == 3)
+                    if (_988 == 3)
                     {
-                        _1416 = draw_morphWeights.data[0].w;
+                        _1475 = draw_morphWeights.data[0].w;
                         break;
                     }
-                    if (_946 == 4)
+                    if (_988 == 4)
                     {
-                        _1416 = draw_morphWeights.data[1].x;
+                        _1475 = draw_morphWeights.data[1].x;
                         break;
                     }
-                    if (_946 == 5)
+                    if (_988 == 5)
                     {
-                        _1416 = draw_morphWeights.data[1].y;
+                        _1475 = draw_morphWeights.data[1].y;
                         break;
                     }
-                    if (_946 == 6)
+                    if (_988 == 6)
                     {
-                        _1416 = draw_morphWeights.data[1].z;
+                        _1475 = draw_morphWeights.data[1].z;
                         break;
                     }
-                    _1416 = draw_morphWeights.data[1].w;
+                    _1475 = draw_morphWeights.data[1].w;
                     break;
                 } while(false);
-                if (abs(_1416) < 9.9999999747524270787835121154785e-07f)
+                if (abs(_1475) < 9.9999999747524270787835121154785e-07f)
                 {
-                    _945 = _944;
+                    _987 = _986;
                     break;
                 }
-                int _1012 = _946 * 2;
-                int _1014 = (_1012 * _980) + _988;
-                if (_992)
+                int _1054 = _988 * 2;
+                int _1056 = (_1054 * _1022) + _1030;
+                if (_1034)
                 {
-                    _947 = (_985 - 1) - _1014;
+                    _989 = (_1027 - 1) - _1056;
                 }
                 else
                 {
-                    _947 = _1014;
+                    _989 = _1056;
                 }
-                float4 _1024 = morphTargetsImage.Load(int3(int2(_987, _947), 0));
+                float4 _1066 = morphTargetsImage.Load(int3(int2(_1029, _989), 0));
                 if (draw_attributes.y > 0.0f)
                 {
-                    _948 = _1024.w > 0.5f;
+                    _990 = _1066.w > 0.5f;
                 }
                 else
                 {
-                    _948 = false;
+                    _990 = false;
                 }
-                if (_948)
+                if (_990)
                 {
-                    int _1043 = ((_1012 + 1) * _980) + _988;
-                    if (_992)
+                    int _1085 = ((_1054 + 1) * _1022) + _1030;
+                    if (_1034)
                     {
-                        _950 = (_985 - 1) - _1043;
+                        _992 = (_1027 - 1) - _1085;
                     }
                     else
                     {
-                        _950 = _1043;
+                        _992 = _1085;
                     }
-                    _949 = true;
-                    _945 = _944 + (morphTargetsImage.Load(int3(int2(_987, _950), 0)).xyz * _1416);
+                    _991 = true;
+                    _987 = _986 + (morphTargetsImage.Load(int3(int2(_1029, _992), 0)).xyz * _1475);
                 }
                 else
                 {
-                    _949 = _942;
-                    _945 = _944;
+                    _991 = _984;
+                    _987 = _986;
                 }
-                _942 = _949;
-                _943 += (_1024.xyz * _1416);
+                _984 = _991;
+                _985 += (_1066.xyz * _1475);
                 break;
             } while(false);
-            if (_995_ladder_break)
+            if (_1037_ladder_break)
             {
                 break;
             }
-            _946++;
-            _944 = _945;
+            _988++;
+            _986 = _987;
             continue;
         }
-        if (_942)
+        if (_984)
         {
-            _942 = dot(_944, _944) > 9.9999999600419720025001879548654e-13f;
+            _984 = dot(_986, _986) > 9.9999999600419720025001879548654e-13f;
         }
         else
         {
-            _942 = false;
+            _984 = false;
         }
-        if (_942)
+        if (_984)
         {
-            _945 = normalize(_944);
+            _987 = normalize(_986);
         }
         else
         {
-            _945 = _944;
+            _987 = _986;
         }
     }
     else
     {
-        _943 = input_position;
-        _945 = input_normal;
+        _985 = input_position;
+        _987 = input_normal;
     }
-    float4 _1090 = float4(_943, 1.0f);
-    float4x4 _951;
-    float4x4 _952;
+    float4 _1132 = float4(_985, 1.0f);
+    float4x4 _993;
+    if (draw_instanceParams.x > 0.5f)
+    {
+        _993 = transpose(float4x4(_1692, _1693, _1694, _1695));
+    }
+    else
+    {
+        _993 = draw_models.data[uint(gl_InstanceIndex)];
+    }
+    float4x4 _994;
     if (draw_attributes.w > 0.0f)
     {
-        int4 _1102 = int4(_1622);
-        int _1106 = _1102.x;
-        int _1120 = _1102.y;
-        int _1146 = _1102.z;
-        int _1172 = _1102.w;
-        float4x4 _1197 = float4x4((((draw_joints.data[_1106][0] * _1623.x) + (draw_joints.data[_1120][0] * _1623.y)) + (draw_joints.data[_1146][0] * _1623.z)) + (draw_joints.data[_1172][0] * _1623.w), (((draw_joints.data[_1106][1] * _1623.x) + (draw_joints.data[_1120][1] * _1623.y)) + (draw_joints.data[_1146][1] * _1623.z)) + (draw_joints.data[_1172][1] * _1623.w), (((draw_joints.data[_1106][2] * _1623.x) + (draw_joints.data[_1120][2] * _1623.y)) + (draw_joints.data[_1146][2] * _1623.z)) + (draw_joints.data[_1172][2] * _1623.w), (((draw_joints.data[_1106][3] * _1623.x) + (draw_joints.data[_1120][3] * _1623.y)) + (draw_joints.data[_1146][3] * _1623.z)) + (draw_joints.data[_1172][3] * _1623.w));
-        _951 = mul(draw_models.data[_41], _1197);
-        _952 = _1197;
+        int4 _1160 = int4(_1685);
+        int _1164 = _1160.x;
+        int _1178 = _1160.y;
+        int _1204 = _1160.z;
+        int _1230 = _1160.w;
+        float4x4 _1255 = float4x4((((draw_joints.data[_1164][0] * _1686.x) + (draw_joints.data[_1178][0] * _1686.y)) + (draw_joints.data[_1204][0] * _1686.z)) + (draw_joints.data[_1230][0] * _1686.w), (((draw_joints.data[_1164][1] * _1686.x) + (draw_joints.data[_1178][1] * _1686.y)) + (draw_joints.data[_1204][1] * _1686.z)) + (draw_joints.data[_1230][1] * _1686.w), (((draw_joints.data[_1164][2] * _1686.x) + (draw_joints.data[_1178][2] * _1686.y)) + (draw_joints.data[_1204][2] * _1686.z)) + (draw_joints.data[_1230][2] * _1686.w), (((draw_joints.data[_1164][3] * _1686.x) + (draw_joints.data[_1178][3] * _1686.y)) + (draw_joints.data[_1204][3] * _1686.z)) + (draw_joints.data[_1230][3] * _1686.w));
+        _993 = mul(_993, _1255);
+        _994 = _1255;
     }
     else
     {
-        _951 = draw_models.data[_41];
-        _952 = float4x4(float4(1.0f, 0.0f, 0.0f, 0.0f), float4(0.0f, 1.0f, 0.0f, 0.0f), float4(0.0f, 0.0f, 1.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 1.0f));
+        _994 = float4x4(float4(1.0f, 0.0f, 0.0f, 0.0f), float4(0.0f, 1.0f, 0.0f, 0.0f), float4(0.0f, 0.0f, 1.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 1.0f));
     }
-    float3 _1558 = mul(_951, _1090).xyz;
-    float3 _1207 = float4(_951[0].x, _951[1].x, _951[2].x, _1655).xyz;
-    float3 _1210 = float4(_951[0].y, _951[1].y, _951[2].y, _1655).xyz;
-    float3 _1213 = float4(_951[0].z, _951[1].z, _951[2].z, _1655).xyz;
-    float3 _1214 = cross(_1210, _1213);
+    float3 _1621 = mul(_993, _1132).xyz;
+    float3 _1266 = float4(_993[0].x, _993[1].x, _993[2].x, _1726).xyz;
+    float3 _1269 = float4(_993[0].y, _993[1].y, _993[2].y, _1726).xyz;
+    float3 _1272 = float4(_993[0].z, _993[1].z, _993[2].z, _1726).xyz;
+    float3 _1273 = cross(_1269, _1272);
     if (draw_attributes.y > 0.0f)
     {
-        float _1223 = dot(_1207, _1214);
-        float _1545;
-        if (_1223 > 0.0f)
+        float _1282 = dot(_1266, _1273);
+        float _1608;
+        if (_1282 > 0.0f)
         {
-            _1545 = 1.0f;
+            _1608 = 1.0f;
         }
         else
         {
-            if (_1223 < 0.0f)
+            if (_1282 < 0.0f)
             {
-                _1545 = -1.0f;
+                _1608 = -1.0f;
             }
             else
             {
-                _1545 = 0.0f;
+                _1608 = 0.0f;
             }
         }
-        _944 = mul(transpose(float3x3(_1214, cross(_1213, _1207), cross(_1207, _1210))), _945) * _1545;
+        _986 = mul(transpose(float3x3(_1273, cross(_1272, _1266), cross(_1266, _1269))), _987) * _1608;
     }
     else
     {
-        _944 = 0.0f.xxx;
+        _986 = 0.0f.xxx;
     }
-    float3 _1559 = _944;
-    float4 _1566;
+    float3 _1622 = _986;
+    float4 _1629;
     if (draw_probeGrid.w > 0.5f)
     {
-        _1566 = float4(mul(_951, float4(_1628.xyz, 0.0f)).xyz, _1628.w);
+        _1629 = float4(mul(_993, float4(_1691.xyz, 0.0f)).xyz, _1691.w);
     }
     else
     {
-        _1566 = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        _1629 = float4(0.0f, 0.0f, 0.0f, 1.0f);
     }
-    float2 _953;
+    float2 _995;
     if (draw_attributes.x > 0.0f)
     {
-        _953 = _1620;
+        _995 = _1683;
     }
     else
     {
-        _953 = 0.0f.xx;
+        _995 = 0.0f.xx;
     }
-    float2 _1560 = _953;
+    float2 _1623 = _995;
     if (draw_attributes.x > 1.5f)
     {
-        _953 = _1625;
+        _995 = _1688;
     }
     else
     {
-        _953 = _1560;
+        _995 = _1623;
     }
-    float2 _1563 = _953;
+    float2 _1626 = _995;
     if (draw_attributes.x > 2.5f)
     {
-        _953 = _1626;
+        _995 = _1689;
     }
     else
     {
-        _953 = _1560;
+        _995 = _1623;
     }
-    float2 _1564 = _953;
+    float2 _1627 = _995;
     if (draw_attributes.x > 3.5f)
     {
-        _953 = _1627;
+        _995 = _1690;
     }
     else
     {
-        _953 = _1560;
+        _995 = _1623;
     }
-    float2 _1565 = _953;
-    float4 _954;
+    float2 _1628 = _995;
+    float4 _996;
     if (draw_options.x > 0.0f)
     {
-        _954 = _1624;
+        _996 = _1687;
     }
     else
     {
-        _954 = 1.0f.xxxx;
+        _996 = 1.0f.xxxx;
     }
-    float4 _1561 = _954;
-    float3 _1562 = _943;
-    float4 _1309 = mul(draw_viewProjection, float4(_1558, 1.0f));
-    float4 _955 = _1309;
-    float4 _1567 = _1309;
-    float4 _1568;
+    float4 _1624 = _996;
+    float3 _1625 = _985;
+    float4 _1368 = mul(draw_viewProjection, float4(_1621, 1.0f));
+    float4 _997 = _1368;
+    float4 _1630 = _1368;
+    float4 _1631;
     if (draw_shadow.z == 3.0f)
     {
-        float4x4 _956;
+        float4x4 _998;
         if (draw_attributes.w > 0.0f)
         {
-            _956 = mul(draw_previousModel, _952);
+            _998 = mul(draw_previousModel, _994);
         }
         else
         {
-            _956 = draw_previousModel;
+            _998 = draw_previousModel;
         }
-        _1568 = mul(draw_previousViewProjection, float4(mul(_956, _1090).xyz, 1.0f));
+        _1631 = mul(draw_previousViewProjection, float4(mul(_998, _1132).xyz, 1.0f));
     }
     else
     {
-        _1568 = _955;
+        _1631 = _997;
     }
     if (draw_outline.x > 0.0f)
     {
-        _942 = draw_attributes.y > 0.0f;
+        _984 = draw_attributes.y > 0.0f;
     }
     else
     {
-        _942 = false;
+        _984 = false;
     }
-    if (_942)
+    if (_984)
     {
-        _942 = _955.w > 0.0f;
+        _984 = _997.w > 0.0f;
     }
     else
     {
-        _942 = false;
+        _984 = false;
     }
-    if (_942)
+    if (_984)
     {
-        float4 _1362 = mul(draw_viewProjection, float4(_1559, 0.0f));
-        float2 _1374 = ((_1362.xy * _955.w) - (_955.xy * _1362.w)) / draw_outline.yz;
-        float _1375 = length(_1374);
-        if (_1375 > 9.9999999600419720025001879548654e-13f)
+        float4 _1421 = mul(draw_viewProjection, float4(_1622, 0.0f));
+        float2 _1433 = ((_1421.xy * _997.w) - (_997.xy * _1421.w)) / draw_outline.yz;
+        float _1434 = length(_1433);
+        if (_1434 > 9.9999999600419720025001879548654e-13f)
         {
-            float _957;
+            float _999;
             if (draw_outline.w > 0.0f)
             {
-                _957 = min(_955.w, draw_outline.w);
+                _999 = min(_997.w, draw_outline.w);
             }
             else
             {
-                _957 = _955.w;
+                _999 = _997.w;
             }
-            float2 _1405 = _955.xy + (((((_1374 / _1375.xx) * draw_outline.x) * length(input_normal)) * draw_outline.yz) * _957);
-            float4 _1651 = _955;
-            _1651.x = _1405.x;
-            _1651.y = _1405.y;
-            _955 = _1651;
+            float2 _1464 = _997.xy + (((((_1433 / _1434.xx) * draw_outline.x) * length(input_normal)) * draw_outline.yz) * _999);
+            float4 _1722 = _997;
+            _1722.x = _1464.x;
+            _1722.y = _1464.y;
+            _997 = _1722;
         }
     }
-    gl_Position = _955;
-    entryPointParam_mesh3dVertex_worldPosition = _1558;
-    entryPointParam_mesh3dVertex_worldNormal = _1559;
-    entryPointParam_mesh3dVertex_texcoord = _1560;
-    entryPointParam_mesh3dVertex_vertexColor = _1561;
-    entryPointParam_mesh3dVertex_objectPosition = _1562;
-    entryPointParam_mesh3dVertex_texcoord1 = _1563;
-    entryPointParam_mesh3dVertex_texcoord2 = _1564;
-    entryPointParam_mesh3dVertex_texcoord3 = _1565;
-    entryPointParam_mesh3dVertex_worldTangent = _1566;
-    entryPointParam_mesh3dVertex_currClip = _1567;
-    entryPointParam_mesh3dVertex_prevClip = _1568;
+    gl_Position = _997;
+    entryPointParam_mesh3dVertex_worldPosition = _1621;
+    entryPointParam_mesh3dVertex_worldNormal = _1622;
+    entryPointParam_mesh3dVertex_texcoord = _1623;
+    entryPointParam_mesh3dVertex_vertexColor = _1624;
+    entryPointParam_mesh3dVertex_objectPosition = _1625;
+    entryPointParam_mesh3dVertex_texcoord1 = _1626;
+    entryPointParam_mesh3dVertex_texcoord2 = _1627;
+    entryPointParam_mesh3dVertex_texcoord3 = _1628;
+    entryPointParam_mesh3dVertex_worldTangent = _1629;
+    entryPointParam_mesh3dVertex_currClip = _1630;
+    entryPointParam_mesh3dVertex_prevClip = _1631;
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
@@ -501,6 +523,10 @@ SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
     input_uv2 = stage_input.input_uv2;
     input_uv3 = stage_input.input_uv3;
     input_tangent = stage_input.input_tangent;
+    input_instanceCol0 = stage_input.input_instanceCol0;
+    input_instanceCol1 = stage_input.input_instanceCol1;
+    input_instanceCol2 = stage_input.input_instanceCol2;
+    input_instanceCol3 = stage_input.input_instanceCol3;
     vert_main();
     SPIRV_Cross_Output stage_output;
     stage_output.gl_Position = gl_Position;
