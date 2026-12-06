@@ -246,6 +246,13 @@ module Garnet::Graphics
       end
     end
 
+    # Draws a 9-slice *patch* from the local origin sized to *width* by *height* in one draw call.
+    def draw_nine_patch(patch : NinePatch, width : Number, height : Number, *,
+                        sampler : Sampler = Sampler.new, tint : Garnet::Color = Garnet::Color::WHITE,
+                        blend : DirectBlend = DirectBlend::SourceOver) : Nil
+      draw(MeshPrimitive.new(patch.draw(width, height, sampler: sampler, tint: tint, blend: blend)))
+    end
+
     # Postmultiplies the current transform by *matrix* for subsequent operations.
     def transform(matrix : Garnet::Math::Mat4)
       @transform = @transform * matrix
@@ -844,8 +851,9 @@ module Garnet::Graphics
       draws = acquire_draw_list
       begin
         append_drawing(drawing, target, projection, draws, pixel_scale, mark)
-        output = profile_2d_pass(@__pass_hint || "2d", target, draws) do
-          scratch ? render_transient(draws, target) : render(draws, target)
+        batched = DrawBatcher2D.batch(draws)
+        output = profile_2d_pass(@__pass_hint || "2d", target, batched) do
+          scratch ? render_transient(batched, target) : render(batched, target)
         end
         output
       ensure
@@ -855,7 +863,8 @@ module Garnet::Graphics
     end
 
     private def collapse_segment(draws : Array(Draw), target : RenderTarget, mark : Int32)
-      result = render_transient(draws, target)
+      batched = DrawBatcher2D.batch(draws)
+      result = render_transient(batched, target)
       transient_targets.release_since(mark, keep: result)
       draws.clear
       draws << surface_draw(result)

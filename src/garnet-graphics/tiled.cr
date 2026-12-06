@@ -469,6 +469,11 @@ module Garnet::Graphics
       private def draw_grid(canvas : Recorder, cells : Array(Cell), cols : Int32, rows : Int32,
                             origin_x : Int32, origin_y : Int32, layer : TileLayer,
                             palette : Hash(Int32, Tile), sampler : Sampler, tint : Color) : Nil
+        current_texture : Texture? = nil
+        positions = [] of Float32
+        uvs = [] of Float32
+        indices = [] of UInt32
+
         rows.times do |row|
           cols.times do |col|
             index = row * cols + col
@@ -476,35 +481,59 @@ module Garnet::Graphics
             cell = cells[index]
             next if cell.empty?
             tile = palette[cell.gid]? || next
-            px = (origin_x + col) * @tile_width + layer.offset_x
-            py = (origin_y + row) * @tile_height + layer.offset_y
-            draw_cell(canvas, cell, tile, px.to_f32, py.to_f32, sampler, tint)
+            if current_texture && !current_texture.resource.same?(tile.region.texture.resource)
+              flush_tiled_batch(canvas, current_texture, positions, uvs, indices, sampler, tint)
+              current_texture = nil
+            end
+            current_texture ||= tile.region.texture
+            px = ((origin_x + col) * @tile_width + layer.offset_x).to_f32
+            py = ((origin_y + row) * @tile_height + layer.offset_y).to_f32
+            append_tiled_cell(positions, uvs, indices, cell, tile.region, px, py)
           end
         end
+
+        flush_tiled_batch(canvas, current_texture, positions, uvs, indices, sampler, tint) if current_texture
       end
 
-      private def draw_cell(canvas : Recorder, cell : Cell, tile : Tile, px : Float32, py : Float32,
-                            sampler : Sampler, tint : Color) : Nil
-        w = tile.region.width.to_f32
-        h = tile.region.height.to_f32
-        canvas.save do
-          canvas.translate(px + w * 0.5_f32, py + h * 0.5_f32)
-          apply_cell_flip(canvas, cell)
-          canvas.translate(-w * 0.5_f32, -h * 0.5_f32)
-          canvas.scale(w, h)
-          canvas.draw_mesh(Drawing::QUAD, Material.new(tile.region, sampler, tint))
+      private def append_tiled_cell(positions : Array(Float32), uvs : Array(Float32), indices : Array(UInt32),
+                                    cell : Cell, region : TextureRegion, px : Float32, py : Float32) : Nil
+        w = region.width.to_f32
+        h = region.height.to_f32
+        base = (positions.size // 2).to_u32
+        positions << px << py << px << (py + h) << (px + w) << py << (px + w) << (py + h)
+
+        # Map local quad corners (0,0), (0,1), (1,0), (1,1) through Tiled flip flags.
+        # Matches apply_cell_flip (rotate +90 then scale) in UV space.
+        corners = tiled_cell_uvs(cell)
+        corners.each do |(lu, lv)|
+          u, v = region.uv(lu, lv)
+          uvs << u << v
         end
+        indices << base << (base + 1_u32) << (base + 2_u32) << (base + 2_u32) << (base + 1_u32) << (base + 3_u32)
       end
 
-      private def apply_cell_flip(canvas : Recorder, cell : Cell) : Nil
+      private def tiled_cell_uvs(cell : Cell) : StaticArray(Tuple(Float32, Float32), 4)
+        u0 = cell.flipped_h? ? 1_f32 : 0_f32
+        u1 = cell.flipped_h? ? 0_f32 : 1_f32
+        v0 = cell.flipped_v? ? 1_f32 : 0_f32
+        v1 = cell.flipped_v? ? 0_f32 : 1_f32
         if cell.flipped_d?
-          canvas.rotate(::Math::PI.to_f32 * 0.5_f32)
-          canvas.scale(cell.flipped_v? ? 1_f32 : -1_f32, cell.flipped_h? ? -1_f32 : 1_f32)
+          # Anti-diagonal transpose swaps U and V after H/V flips.
+          StaticArray[{v0, u0}, {v0, u1}, {v1, u0}, {v1, u1}]
         else
-          sx = cell.flipped_h? ? -1_f32 : 1_f32
-          sy = cell.flipped_v? ? -1_f32 : 1_f32
-          canvas.scale(sx, sy) if sx != 1_f32 || sy != 1_f32
+          StaticArray[{u0, v0}, {u0, v1}, {u1, v0}, {u1, v1}]
         end
+      end
+
+      private def flush_tiled_batch(canvas : Recorder, texture : Texture,
+                                    positions : Array(Float32), uvs : Array(Float32), indices : Array(UInt32),
+                                    sampler : Sampler, tint : Color) : Nil
+        return if indices.empty?
+        mesh = Mesh.new(Stream(Float32).new(positions.dup), Stream(Float32).new(uvs.dup), Stream(UInt32).new(indices.dup))
+        canvas.draw_mesh(mesh, Material.new(TextureRegion.new(texture), sampler, tint))
+        positions.clear
+        uvs.clear
+        indices.clear
       end
 
       private def collect_tile_collisions(layer : TileLayer, solid_property : String, rects : Array(Garnet::Math::Rect)) : Nil
