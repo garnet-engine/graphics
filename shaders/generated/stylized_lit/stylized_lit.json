@@ -95,6 +95,18 @@
       "kind": "sampler2d",
       "set": 0,
       "binding": 13
+    },
+    {
+      "name": "reflectionProbeImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 14
+    },
+    {
+      "name": "clusterGridImage",
+      "kind": "sampler2d",
+      "set": 0,
+      "binding": 15
     }
   ],
   "gl_blocks": {
@@ -286,6 +298,34 @@
         "register": "s13",
         "index": 13,
         "space": 0
+      },
+      {
+        "name": "reflectionProbeImage",
+        "kind": "srv",
+        "register": "t14",
+        "index": 14,
+        "space": 0
+      },
+      {
+        "name": "reflectionProbeImage",
+        "kind": "sampler",
+        "register": "s14",
+        "index": 14,
+        "space": 0
+      },
+      {
+        "name": "clusterGridImage",
+        "kind": "srv",
+        "register": "t15",
+        "index": 15,
+        "space": 0
+      },
+      {
+        "name": "clusterGridImage",
+        "kind": "sampler",
+        "register": "s15",
+        "index": 15,
+        "space": 0
       }
     ]
   },
@@ -350,7 +390,7 @@
     },
     {
       "name": "Draw3D",
-      "size": 12592,
+      "size": 12656,
       "fields": [
         {
           "name": "viewProjection",
@@ -590,6 +630,30 @@
           "name": "morphParams",
           "type": "float4",
           "offset": 12576,
+          "size": 16
+        },
+        {
+          "name": "clusterGridParams",
+          "type": "float4",
+          "offset": 12592,
+          "size": 16
+        },
+        {
+          "name": "clusterDepthParams",
+          "type": "float4",
+          "offset": 12608,
+          "size": 16
+        },
+        {
+          "name": "clusterViewZ",
+          "type": "float4",
+          "offset": 12624,
+          "size": 16
+        },
+        {
+          "name": "instanceParams",
+          "type": "float4",
+          "offset": 12640,
           "size": 16
         }
       ]

@@ -7,10 +7,11 @@
 // OpenGL uniform-block bindings and texture units equal these):
 //   0 base texture, 1 shadow atlas, 2 Draw3D, 3-6 physical maps,
 //   7 specular environment, 8 opaque scene depth, 9 material parameters,
-//   10 lightmap.
+//   10 lightmap, 11 SH9 probe volume, 12 extra light table, 13 morph targets,
+//   14 reflection probe environment, 15 Forward+ cluster grid lookup.
 //
 // Vertex inputs: 0 position, 1 UV set 0, 2 normal, 3 joint indices, 4 joint
-// weights, 5 colour, 6-8 UV sets 1-3.
+// weights, 5 colour, 6-8 UV sets 1-3, 9 tangent, 10-13 per-instance matrix columns.
 //
 // Screen-space conventions are the same on every backend: `ddyUp` is the
 // derivative toward the top of the rendered image, and every texture that a
@@ -94,6 +95,15 @@ public struct Draw3D {
     // morphParams = (activeTargets, atlasWidth, rowsPerTarget, totalRows).
     public float4 morphWeights[2];
     public float4 morphParams;
+    // Forward+ ClusterGrid3D lookup:
+    // clusterGridParams  = (tilesX, tilesY, slicesZ, enabled),
+    // clusterDepthParams = (near, invLogRatio, gridBottomUp, reflectionProbeBottomUp),
+    // clusterViewZ       = third row of the camera view matrix (viewZ = dot(clusterViewZ, float4(worldPos, 1))).
+    public float4 clusterGridParams;
+    public float4 clusterDepthParams;
+    public float4 clusterViewZ;
+    // Large-batch instancing: x = use per-instance vertex matrix stream (> 0.5 when batch.size > 32).
+    public float4 instanceParams;
 };
 
 [[vk::binding(0, 0)]] public Sampler2D base;
@@ -109,6 +119,8 @@ public struct Draw3D {
 [[vk::binding(11, 0)]] public Sampler2D probeVolumeImage;
 [[vk::binding(12, 0)]] public Sampler2D clusterDataImage;
 [[vk::binding(13, 0)]] public Sampler2D morphTargetsImage;
+[[vk::binding(14, 0)]] public Sampler2D reflectionProbeImage;
+[[vk::binding(15, 0)]] public Sampler2D clusterGridImage;
 
 public struct VertexInput {
     [[vk::location(0)]] public float3 position : POSITION;
@@ -123,6 +135,12 @@ public struct VertexInput {
     [[vk::location(8)]] public float2 uv3 : TEXCOORD3;
     // MikkTSpace vertex tangent (`Mesh3D#tangents`: xyz + handedness w).
     [[vk::location(9)]] public float4 tangent : TANGENT;
+    // Per-instance column-major model matrix (`DrawBatch3D#pack_instance_matrices`)
+    // when `draw.instanceParams.x > 0.5` (batches larger than 32 instances).
+    [[vk::location(10)]] public float4 instanceCol0 : TEXCOORD10;
+    [[vk::location(11)]] public float4 instanceCol1 : TEXCOORD11;
+    [[vk::location(12)]] public float4 instanceCol2 : TEXCOORD12;
+    [[vk::location(13)]] public float4 instanceCol3 : TEXCOORD13;
 };
 
 public struct Varyings {
@@ -280,7 +298,9 @@ public Varyings meshVertex(VertexInput input, uint instance, uint vertexId) {
         }
     }
     float4 point = float4(basePos, 1.0);
-    float4x4 model = draw.models[instance];
+    float4x4 model = draw.instanceParams.x > 0.5
+        ? fromColumns(input.instanceCol0, input.instanceCol1, input.instanceCol2, input.instanceCol3)
+        : draw.models[instance];
     float4x4 skinMatrix = float4x4(
         1.0, 0.0, 0.0, 0.0,
         0.0, 1.0, 0.0, 0.0,

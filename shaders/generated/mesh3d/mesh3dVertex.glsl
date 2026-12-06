@@ -40,7 +40,7 @@ struct _Array_std140_vector_float_4_2
     vec4 data[2];
 };
 
-float _1655;
+float _1726;
 
 layout(std140) uniform garnet_block2
 {
@@ -81,6 +81,10 @@ layout(std140) uniform garnet_block2
     vec4 reflectionOrigin;
     _Array_std140_vector_float_4_2 morphWeights;
     vec4 morphParams;
+    vec4 clusterGridParams;
+    vec4 clusterDepthParams;
+    vec4 clusterViewZ;
+    vec4 instanceParams;
 } draw;
 
 uniform sampler2D garnet_sampler13;
@@ -95,6 +99,10 @@ layout(location = 6) in vec2 input_uv1;
 layout(location = 7) in vec2 input_uv2;
 layout(location = 8) in vec2 input_uv3;
 layout(location = 9) in vec4 input_tangent;
+layout(location = 10) in vec4 input_instanceCol0;
+layout(location = 11) in vec4 input_instanceCol1;
+layout(location = 12) in vec4 input_instanceCol2;
+layout(location = 13) in vec4 input_instanceCol3;
 out vec3 garnet_varying0;
 out vec3 garnet_varying1;
 out vec2 garnet_varying2;
@@ -111,348 +119,358 @@ mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main()
 {
-    uint _41 = uint(gl_InstanceID);
-    vec2 _1620 = input_uv;
-    vec4 _1622 = input_jointIndices;
-    vec4 _1623 = input_jointWeights;
-    vec4 _1624 = input_color;
-    vec2 _1625 = input_uv1;
-    vec2 _1626 = input_uv2;
-    vec2 _1627 = input_uv3;
-    vec4 _1628 = input_tangent;
-    int _968 = int(draw.morphParams.x + 0.5);
-    bool _942;
-    vec3 _943;
-    vec3 _944;
-    vec3 _945;
-    if (_968 > 0)
+    vec2 _1683 = input_uv;
+    vec4 _1685 = input_jointIndices;
+    vec4 _1686 = input_jointWeights;
+    vec4 _1687 = input_color;
+    vec2 _1688 = input_uv1;
+    vec2 _1689 = input_uv2;
+    vec2 _1690 = input_uv3;
+    vec4 _1691 = input_tangent;
+    vec4 _1692 = input_instanceCol0;
+    vec4 _1693 = input_instanceCol1;
+    vec4 _1694 = input_instanceCol2;
+    vec4 _1695 = input_instanceCol3;
+    int _1010 = int(draw.morphParams.x + 0.5);
+    bool _984;
+    vec3 _985;
+    vec3 _986;
+    vec3 _987;
+    if (_1010 > 0)
     {
-        int _975 = max(int(draw.morphParams.y + 0.5), 1);
-        int _980 = max(int(draw.morphParams.z + 0.5), 1);
-        int _985 = max(int(draw.morphParams.w + 0.5), 1);
-        int _987 = gl_VertexID - _975 * (gl_VertexID / _975);
-        int _988 = gl_VertexID / _975;
-        bool _992 = draw.clusterParams.w > 0.5;
-        _942 = false;
-        int _946 = 0;
-        _943 = input_position;
-        _944 = input_normal;
-        int _947;
-        bool _948;
-        bool _949;
-        int _950;
-        float _1416;
+        int _1017 = max(int(draw.morphParams.y + 0.5), 1);
+        int _1022 = max(int(draw.morphParams.z + 0.5), 1);
+        int _1027 = max(int(draw.morphParams.w + 0.5), 1);
+        int _1029 = gl_VertexID - _1017 * (gl_VertexID / _1017);
+        int _1030 = gl_VertexID / _1017;
+        bool _1034 = draw.clusterParams.w > 0.5;
+        _984 = false;
+        int _988 = 0;
+        _985 = input_position;
+        _986 = input_normal;
+        int _989;
+        bool _990;
+        bool _991;
+        int _992;
+        float _1475;
         for (;;)
         {
-            bool _995_ladder_break = false;
+            bool _1037_ladder_break = false;
             do
             {
-                if (!(_946 < 8))
+                if (!(_988 < 8))
                 {
-                    _995_ladder_break = true;
+                    _1037_ladder_break = true;
                     break;
                 }
-                if (_946 >= _968)
+                if (_988 >= _1010)
                 {
-                    _995_ladder_break = true;
+                    _1037_ladder_break = true;
                     break;
                 }
                 do
                 {
-                    if (_946 == 0)
+                    if (_988 == 0)
                     {
-                        _1416 = draw.morphWeights.data[0].x;
+                        _1475 = draw.morphWeights.data[0].x;
                         break;
                     }
-                    if (_946 == 1)
+                    if (_988 == 1)
                     {
-                        _1416 = draw.morphWeights.data[0].y;
+                        _1475 = draw.morphWeights.data[0].y;
                         break;
                     }
-                    if (_946 == 2)
+                    if (_988 == 2)
                     {
-                        _1416 = draw.morphWeights.data[0].z;
+                        _1475 = draw.morphWeights.data[0].z;
                         break;
                     }
-                    if (_946 == 3)
+                    if (_988 == 3)
                     {
-                        _1416 = draw.morphWeights.data[0].w;
+                        _1475 = draw.morphWeights.data[0].w;
                         break;
                     }
-                    if (_946 == 4)
+                    if (_988 == 4)
                     {
-                        _1416 = draw.morphWeights.data[1].x;
+                        _1475 = draw.morphWeights.data[1].x;
                         break;
                     }
-                    if (_946 == 5)
+                    if (_988 == 5)
                     {
-                        _1416 = draw.morphWeights.data[1].y;
+                        _1475 = draw.morphWeights.data[1].y;
                         break;
                     }
-                    if (_946 == 6)
+                    if (_988 == 6)
                     {
-                        _1416 = draw.morphWeights.data[1].z;
+                        _1475 = draw.morphWeights.data[1].z;
                         break;
                     }
-                    _1416 = draw.morphWeights.data[1].w;
+                    _1475 = draw.morphWeights.data[1].w;
                     break;
                 } while(false);
-                if (abs(_1416) < 9.9999999747524270787835121154785e-07)
+                if (abs(_1475) < 9.9999999747524270787835121154785e-07)
                 {
-                    _945 = _944;
+                    _987 = _986;
                     break;
                 }
-                int _1012 = _946 * 2;
-                int _1014 = (_1012 * _980) + _988;
-                if (_992)
+                int _1054 = _988 * 2;
+                int _1056 = (_1054 * _1022) + _1030;
+                if (_1034)
                 {
-                    _947 = (_985 - 1) - _1014;
+                    _989 = (_1027 - 1) - _1056;
                 }
                 else
                 {
-                    _947 = _1014;
+                    _989 = _1056;
                 }
-                vec4 _1024 = texelFetch(garnet_sampler13, ivec2(_987, _947), 0);
+                vec4 _1066 = texelFetch(garnet_sampler13, ivec2(_1029, _989), 0);
                 if (draw.attributes.y > 0.0)
                 {
-                    _948 = _1024.w > 0.5;
+                    _990 = _1066.w > 0.5;
                 }
                 else
                 {
-                    _948 = false;
+                    _990 = false;
                 }
-                if (_948)
+                if (_990)
                 {
-                    int _1043 = ((_1012 + 1) * _980) + _988;
-                    if (_992)
+                    int _1085 = ((_1054 + 1) * _1022) + _1030;
+                    if (_1034)
                     {
-                        _950 = (_985 - 1) - _1043;
+                        _992 = (_1027 - 1) - _1085;
                     }
                     else
                     {
-                        _950 = _1043;
+                        _992 = _1085;
                     }
-                    _949 = true;
-                    _945 = _944 + (texelFetch(garnet_sampler13, ivec2(_987, _950), 0).xyz * _1416);
+                    _991 = true;
+                    _987 = _986 + (texelFetch(garnet_sampler13, ivec2(_1029, _992), 0).xyz * _1475);
                 }
                 else
                 {
-                    _949 = _942;
-                    _945 = _944;
+                    _991 = _984;
+                    _987 = _986;
                 }
-                _942 = _949;
-                _943 += (_1024.xyz * _1416);
+                _984 = _991;
+                _985 += (_1066.xyz * _1475);
                 break;
             } while(false);
-            if (_995_ladder_break)
+            if (_1037_ladder_break)
             {
                 break;
             }
-            _946++;
-            _944 = _945;
+            _988++;
+            _986 = _987;
             continue;
         }
-        if (_942)
+        if (_984)
         {
-            _942 = dot(_944, _944) > 9.9999999600419720025001879548654e-13;
+            _984 = dot(_986, _986) > 9.9999999600419720025001879548654e-13;
         }
         else
         {
-            _942 = false;
+            _984 = false;
         }
-        if (_942)
+        if (_984)
         {
-            _945 = normalize(_944);
+            _987 = normalize(_986);
         }
         else
         {
-            _945 = _944;
+            _987 = _986;
         }
     }
     else
     {
-        _943 = input_position;
-        _945 = input_normal;
+        _985 = input_position;
+        _987 = input_normal;
     }
-    vec4 _1090 = vec4(_943, 1.0);
-    mat4 _951;
-    mat4 _952;
+    vec4 _1132 = vec4(_985, 1.0);
+    mat4 _993;
+    if (draw.instanceParams.x > 0.5)
+    {
+        _993 = transpose(mat4(_1692, _1693, _1694, _1695));
+    }
+    else
+    {
+        _993 = spvWorkaroundRowMajor(draw.models.data[uint(gl_InstanceID)]);
+    }
+    mat4 _994;
     if (draw.attributes.w > 0.0)
     {
-        ivec4 _1102 = ivec4(_1622);
-        int _1106 = _1102.x;
-        int _1120 = _1102.y;
-        int _1146 = _1102.z;
-        int _1172 = _1102.w;
-        mat4 _1197 = mat4((((spvWorkaroundRowMajor(draw.joints.data[_1106])[0] * _1623.x) + (spvWorkaroundRowMajor(draw.joints.data[_1120])[0] * _1623.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1146])[0] * _1623.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1172])[0] * _1623.w), (((spvWorkaroundRowMajor(draw.joints.data[_1106])[1] * _1623.x) + (spvWorkaroundRowMajor(draw.joints.data[_1120])[1] * _1623.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1146])[1] * _1623.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1172])[1] * _1623.w), (((spvWorkaroundRowMajor(draw.joints.data[_1106])[2] * _1623.x) + (spvWorkaroundRowMajor(draw.joints.data[_1120])[2] * _1623.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1146])[2] * _1623.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1172])[2] * _1623.w), (((spvWorkaroundRowMajor(draw.joints.data[_1106])[3] * _1623.x) + (spvWorkaroundRowMajor(draw.joints.data[_1120])[3] * _1623.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1146])[3] * _1623.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1172])[3] * _1623.w));
-        _951 = _1197 * spvWorkaroundRowMajor(draw.models.data[_41]);
-        _952 = _1197;
+        ivec4 _1160 = ivec4(_1685);
+        int _1164 = _1160.x;
+        int _1178 = _1160.y;
+        int _1204 = _1160.z;
+        int _1230 = _1160.w;
+        mat4 _1255 = mat4((((spvWorkaroundRowMajor(draw.joints.data[_1164])[0] * _1686.x) + (spvWorkaroundRowMajor(draw.joints.data[_1178])[0] * _1686.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1204])[0] * _1686.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1230])[0] * _1686.w), (((spvWorkaroundRowMajor(draw.joints.data[_1164])[1] * _1686.x) + (spvWorkaroundRowMajor(draw.joints.data[_1178])[1] * _1686.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1204])[1] * _1686.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1230])[1] * _1686.w), (((spvWorkaroundRowMajor(draw.joints.data[_1164])[2] * _1686.x) + (spvWorkaroundRowMajor(draw.joints.data[_1178])[2] * _1686.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1204])[2] * _1686.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1230])[2] * _1686.w), (((spvWorkaroundRowMajor(draw.joints.data[_1164])[3] * _1686.x) + (spvWorkaroundRowMajor(draw.joints.data[_1178])[3] * _1686.y)) + (spvWorkaroundRowMajor(draw.joints.data[_1204])[3] * _1686.z)) + (spvWorkaroundRowMajor(draw.joints.data[_1230])[3] * _1686.w));
+        _993 = _1255 * _993;
+        _994 = _1255;
     }
     else
     {
-        _951 = spvWorkaroundRowMajor(draw.models.data[_41]);
-        _952 = mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
+        _994 = mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));
     }
-    vec3 _1558 = (_1090 * _951).xyz;
-    vec3 _1207 = vec4(_951[0].x, _951[1].x, _951[2].x, _1655).xyz;
-    vec3 _1210 = vec4(_951[0].y, _951[1].y, _951[2].y, _1655).xyz;
-    vec3 _1213 = vec4(_951[0].z, _951[1].z, _951[2].z, _1655).xyz;
-    vec3 _1214 = cross(_1210, _1213);
+    vec3 _1621 = (_1132 * _993).xyz;
+    vec3 _1266 = vec4(_993[0].x, _993[1].x, _993[2].x, _1726).xyz;
+    vec3 _1269 = vec4(_993[0].y, _993[1].y, _993[2].y, _1726).xyz;
+    vec3 _1272 = vec4(_993[0].z, _993[1].z, _993[2].z, _1726).xyz;
+    vec3 _1273 = cross(_1269, _1272);
     if (draw.attributes.y > 0.0)
     {
-        float _1223 = dot(_1207, _1214);
-        float _1545;
-        if (_1223 > 0.0)
+        float _1282 = dot(_1266, _1273);
+        float _1608;
+        if (_1282 > 0.0)
         {
-            _1545 = 1.0;
+            _1608 = 1.0;
         }
         else
         {
-            if (_1223 < 0.0)
+            if (_1282 < 0.0)
             {
-                _1545 = -1.0;
+                _1608 = -1.0;
             }
             else
             {
-                _1545 = 0.0;
+                _1608 = 0.0;
             }
         }
-        _944 = (_945 * transpose(mat3(_1214, cross(_1213, _1207), cross(_1207, _1210)))) * _1545;
+        _986 = (_987 * transpose(mat3(_1273, cross(_1272, _1266), cross(_1266, _1269)))) * _1608;
     }
     else
     {
-        _944 = vec3(0.0);
+        _986 = vec3(0.0);
     }
-    vec3 _1559 = _944;
-    vec4 _1566;
+    vec3 _1622 = _986;
+    vec4 _1629;
     if (draw.probeGrid.w > 0.5)
     {
-        _1566 = vec4((vec4(_1628.xyz, 0.0) * _951).xyz, _1628.w);
+        _1629 = vec4((vec4(_1691.xyz, 0.0) * _993).xyz, _1691.w);
     }
     else
     {
-        _1566 = vec4(0.0, 0.0, 0.0, 1.0);
+        _1629 = vec4(0.0, 0.0, 0.0, 1.0);
     }
-    vec2 _953;
+    vec2 _995;
     if (draw.attributes.x > 0.0)
     {
-        _953 = _1620;
+        _995 = _1683;
     }
     else
     {
-        _953 = vec2(0.0);
+        _995 = vec2(0.0);
     }
-    vec2 _1560 = _953;
+    vec2 _1623 = _995;
     if (draw.attributes.x > 1.5)
     {
-        _953 = _1625;
+        _995 = _1688;
     }
     else
     {
-        _953 = _1560;
+        _995 = _1623;
     }
-    vec2 _1563 = _953;
+    vec2 _1626 = _995;
     if (draw.attributes.x > 2.5)
     {
-        _953 = _1626;
+        _995 = _1689;
     }
     else
     {
-        _953 = _1560;
+        _995 = _1623;
     }
-    vec2 _1564 = _953;
+    vec2 _1627 = _995;
     if (draw.attributes.x > 3.5)
     {
-        _953 = _1627;
+        _995 = _1690;
     }
     else
     {
-        _953 = _1560;
+        _995 = _1623;
     }
-    vec2 _1565 = _953;
-    vec4 _954;
+    vec2 _1628 = _995;
+    vec4 _996;
     if (draw.options.x > 0.0)
     {
-        _954 = _1624;
+        _996 = _1687;
     }
     else
     {
-        _954 = vec4(1.0);
+        _996 = vec4(1.0);
     }
-    vec4 _1561 = _954;
-    vec3 _1562 = _943;
-    vec4 _1309 = vec4(_1558, 1.0) * spvWorkaroundRowMajor(draw.viewProjection);
-    vec4 _955 = _1309;
-    vec4 _1567 = _1309;
-    vec4 _1568;
+    vec4 _1624 = _996;
+    vec3 _1625 = _985;
+    vec4 _1368 = vec4(_1621, 1.0) * spvWorkaroundRowMajor(draw.viewProjection);
+    vec4 _997 = _1368;
+    vec4 _1630 = _1368;
+    vec4 _1631;
     if (draw.shadow.z == 3.0)
     {
-        mat4 _956;
+        mat4 _998;
         if (draw.attributes.w > 0.0)
         {
-            _956 = _952 * spvWorkaroundRowMajor(draw.previousModel);
+            _998 = _994 * spvWorkaroundRowMajor(draw.previousModel);
         }
         else
         {
-            _956 = spvWorkaroundRowMajor(draw.previousModel);
+            _998 = spvWorkaroundRowMajor(draw.previousModel);
         }
-        _1568 = vec4((_1090 * _956).xyz, 1.0) * spvWorkaroundRowMajor(draw.previousViewProjection);
+        _1631 = vec4((_1132 * _998).xyz, 1.0) * spvWorkaroundRowMajor(draw.previousViewProjection);
     }
     else
     {
-        _1568 = _955;
+        _1631 = _997;
     }
     if (draw.outline.x > 0.0)
     {
-        _942 = draw.attributes.y > 0.0;
+        _984 = draw.attributes.y > 0.0;
     }
     else
     {
-        _942 = false;
+        _984 = false;
     }
-    if (_942)
+    if (_984)
     {
-        _942 = _955.w > 0.0;
+        _984 = _997.w > 0.0;
     }
     else
     {
-        _942 = false;
+        _984 = false;
     }
-    if (_942)
+    if (_984)
     {
-        vec4 _1362 = vec4(_1559, 0.0) * spvWorkaroundRowMajor(draw.viewProjection);
-        vec2 _1374 = ((_1362.xy * _955.w) - (_955.xy * _1362.w)) / draw.outline.yz;
-        float _1375 = length(_1374);
-        if (_1375 > 9.9999999600419720025001879548654e-13)
+        vec4 _1421 = vec4(_1622, 0.0) * spvWorkaroundRowMajor(draw.viewProjection);
+        vec2 _1433 = ((_1421.xy * _997.w) - (_997.xy * _1421.w)) / draw.outline.yz;
+        float _1434 = length(_1433);
+        if (_1434 > 9.9999999600419720025001879548654e-13)
         {
-            float _957;
+            float _999;
             if (draw.outline.w > 0.0)
             {
-                _957 = min(_955.w, draw.outline.w);
+                _999 = min(_997.w, draw.outline.w);
             }
             else
             {
-                _957 = _955.w;
+                _999 = _997.w;
             }
-            vec2 _1405 = _955.xy + (((((_1374 / vec2(_1375)) * draw.outline.x) * length(input_normal)) * draw.outline.yz) * _957);
-            vec4 _1651 = _955;
-            _1651.x = _1405.x;
-            _1651.y = _1405.y;
-            _955 = _1651;
+            vec2 _1464 = _997.xy + (((((_1433 / vec2(_1434)) * draw.outline.x) * length(input_normal)) * draw.outline.yz) * _999);
+            vec4 _1722 = _997;
+            _1722.x = _1464.x;
+            _1722.y = _1464.y;
+            _997 = _1722;
         }
     }
-    gl_Position = _955;
-    garnet_varying0 = _1558;
-    garnet_varying1 = _1559;
-    garnet_varying2 = _1560;
-    garnet_varying3 = _1561;
-    garnet_varying4 = _1562;
-    garnet_varying5 = _1563;
-    garnet_varying6 = _1564;
-    garnet_varying7 = _1565;
-    garnet_varying8 = _1566;
-    garnet_varying9 = _1567;
-    garnet_varying10 = _1568;
+    gl_Position = _997;
+    garnet_varying0 = _1621;
+    garnet_varying1 = _1622;
+    garnet_varying2 = _1623;
+    garnet_varying3 = _1624;
+    garnet_varying4 = _1625;
+    garnet_varying5 = _1626;
+    garnet_varying6 = _1627;
+    garnet_varying7 = _1628;
+    garnet_varying8 = _1629;
+    garnet_varying9 = _1630;
+    garnet_varying10 = _1631;
     gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
 }
 

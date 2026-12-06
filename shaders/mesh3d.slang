@@ -132,9 +132,9 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
                 draw.reflectionBoundsMax.xyz, draw.reflectionBoundsMax.w);
             if (probeW > 0.0) {
                 reflected += ambientOcclusion * probeW * specularReflectionProbe(
-                    specularImage, worldPosition, normal, eye, albedo, metallic, roughness,
+                    reflectionProbeImage, worldPosition, normal, eye, albedo, metallic, roughness,
                     draw.reflectionBoundsMin, draw.reflectionBoundsMax, draw.reflectionOrigin,
-                    textureExtent(specularImage), draw.environment[21].w, draw.clusterParams.z);
+                    textureExtent(reflectionProbeImage), draw.clusterDepthParams.w, draw.clusterParams.z);
             }
             if (probeW < 1.0 && draw.environment[21].z > 0.0) {
                 reflected += ambientOcclusion * (1.0 - probeW) * specularEnvironment(
@@ -203,8 +203,33 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     int extraCount = min(int(draw.clusterParams.x + 0.5), 248);
     if (extraCount > 0) {
         int extraRows = max(int(textureExtent(clusterDataImage).y + 0.5), 1);
-        for (int e = 0; e < 248; e++) {
-            if (e >= extraCount) break;
+        bool useCluster = draw.clusterGridParams.w > 0.5;
+        int gridRow = 0;
+        int loopCount = extraCount;
+        if (useCluster) {
+            int tilesX = max(int(draw.clusterGridParams.x + 0.5), 1);
+            int tilesY = max(int(draw.clusterGridParams.y + 0.5), 1);
+            int slicesZ = max(int(draw.clusterGridParams.z + 0.5), 1);
+            float2 ndc = input.currClip.xy / max(abs(input.currClip.w), 1e-6);
+            int tx = clamp(int(floor((ndc.x * 0.5 + 0.5) * float(tilesX))), 0, tilesX - 1);
+            int ty = clamp(int(floor((ndc.y * 0.5 + 0.5) * float(tilesY))), 0, tilesY - 1);
+            float viewDepth = max(-dot(draw.clusterViewZ, float4(worldPosition, 1.0)), draw.clusterDepthParams.x);
+            int sz = clamp(int(floor(log(viewDepth / max(draw.clusterDepthParams.x, 1e-6)) * draw.clusterDepthParams.y * float(slicesZ))), 0, slicesZ - 1);
+            int clusterIdx = sz * (tilesX * tilesY) + ty * tilesX + tx;
+            int gridRows = max(int(textureExtent(clusterGridImage).y + 0.5), 1);
+            gridRow = draw.clusterDepthParams.z > 0.5 ? (gridRows - 1 - clusterIdx) : clusterIdx;
+            loopCount = min(int(clusterGridImage.Load(int3(0, gridRow, 0)).x + 0.5), 64);
+        }
+        for (int k = 0; k < 248; k++) {
+            if (k >= loopCount) break;
+            int e = k;
+            if (useCluster) {
+                float4 packed = clusterGridImage.Load(int3(1 + (k >> 2), gridRow, 0));
+                int lane = k & 3;
+                float rawIdx = lane == 0 ? packed.x : (lane == 1 ? packed.y : (lane == 2 ? packed.z : packed.w));
+                e = int(rawIdx + 0.5);
+                if (e < 0 || e >= extraCount) continue;
+            }
             int row = draw.clusterParams.y > 0.5 ? (extraRows - 1 - e) : e;
             float4 source = clusterDataImage.Load(int3(0, row, 0));
             float4 colorData = clusterDataImage.Load(int3(1, row, 0));
