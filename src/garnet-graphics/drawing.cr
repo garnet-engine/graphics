@@ -911,9 +911,10 @@ module Garnet::Graphics
       render_scope do
         mark = transient_targets.checkpoint
         begin
-          internal = RenderTarget.new(target.width * samples, target.height * samples, format: target.format)
+          effective_samples = effective_drawing_samples(target, samples)
+          internal = RenderTarget.new(target.width * effective_samples, target.height * effective_samples, format: target.format)
           projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / target.width, -2_f32 / target.height)
-          if samples == 1
+          if effective_samples == 1
             draws = acquire_draw_list
             begin
               append_drawing(drawing, internal, projection, draws, 1_f32, mark)
@@ -924,7 +925,7 @@ module Garnet::Graphics
               release_draw_list(draws)
             end
           else
-            result = render_drawing_pass(drawing, internal, projection, samples.to_f32, true)
+            result = render_drawing_pass(drawing, internal, projection, effective_samples.to_f32, true)
             render_into([surface_draw(result)], target, destination)
           end
           destination
@@ -998,15 +999,32 @@ module Garnet::Graphics
       true
     end
 
+    # Drops 2x supersampling back to 1x when the supersampled HDR working set
+    # (up to 4 full-size RGBA16F scratch targets for 3D + post-processing chains)
+    # would exceed the active transient budget — e.g. maximized HiDPI / 4K / 5K
+    # windows where the framebuffer is already native high-DPI.
+    private def effective_drawing_samples(target : RenderTarget, samples : Int32) : Int32
+      return samples if samples <= 1
+      supersampled_w = target.width.to_i64 * samples
+      supersampled_h = target.height.to_i64 * samples
+      hdr_surface_bytes = supersampled_w * supersampled_h * ColorFormat::RGBA16F.bytes_per_pixel
+      if transient_targets.active_bytes + hdr_surface_bytes * 4_i64 > transient_targets.active_limit
+        1
+      else
+        samples
+      end
+    end
+
     private def render_content(drawing : Drawing, target : RenderTarget, samples : Int32, scratch : Bool) : Texture
       raise ArgumentError.new("Drawing samples must be 1 or 2") unless samples == 1 || samples == 2
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       begin
-        internal = RenderTarget.new(target.width * samples, target.height * samples, format: target.format)
+        effective_samples = effective_drawing_samples(target, samples)
+        internal = RenderTarget.new(target.width * effective_samples, target.height * effective_samples, format: target.format)
         projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / target.width, -2_f32 / target.height)
-        result = render_drawing_pass(drawing, internal, projection, samples.to_f32, scratch || samples > 1)
-        output = if samples == 1
+        result = render_drawing_pass(drawing, internal, projection, effective_samples.to_f32, scratch || effective_samples > 1)
+        output = if effective_samples == 1
                    result
                  elsif scratch
                    render_transient([surface_draw(result)], target)
