@@ -91,6 +91,15 @@ module Garnet::Graphics
     end
   end
 
+  # Native texture source exposing a compute-written `StorageImage` as a
+  # sampleable `Texture` in 2D or 3D materials without CPU readback.
+  class StorageImageSource < NativeTextureSource
+    getter image : StorageImage
+
+    def initialize(@image : StorageImage)
+    end
+  end
+
   # GPU read-write 2D storage image descriptor (`RWTexture2D<float4>`).
   class StorageImage
     getter width : Int32
@@ -99,6 +108,14 @@ module Garnet::Graphics
 
     def initialize(@width : Int32, @height : Int32, @format : ColorFormat = ColorFormat::RGBA16F)
       raise ArgumentError.new("StorageImage dimensions must be positive") unless @width > 0 && @height > 0
+    end
+
+    # Returns a `Texture` view backed directly by this GPU storage image so
+    # subsequent 2D or 3D shaders can sample compute outputs zero-copy.
+    def to_texture(*, color_space : ColorSpace = ColorSpace::Linear,
+                   alpha_mode : AlphaMode = AlphaMode::Straight) : Texture
+      info = ImageInfo.new(@width, @height, color_space: color_space, alpha_mode: alpha_mode, format: @format)
+      Texture.new(TextureResource.new(info, StorageImageSource.new(self)))
     end
   end
 
