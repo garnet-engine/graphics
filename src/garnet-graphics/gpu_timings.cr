@@ -1,10 +1,20 @@
 module Garnet::Graphics
-  # How long one render pass took on the GPU.
-  record GPUPassTiming, name : String, milliseconds : Float64
+  # How long one render pass (or sub-pass) took on the GPU, plus optional
+  # calibrated wall-clock start timestamp (`start_ns`, in monotonic CPU ticks)
+  # and hardware stage/fragment/primitive counters when the backend supports them.
+  record GPUPassTiming,
+    name : String,
+    milliseconds : Float64,
+    vertex_milliseconds : Float64? = nil,
+    fragment_milliseconds : Float64? = nil,
+    samples_passed : Int64? = nil,
+    primitives_generated : Int64? = nil,
+    start_ns : Int64? = nil
 
-  # Per-pass GPU timings that a renderer measures with timestamp queries
-  # (Metal counter sample buffers, Vulkan timestamp queries). A renderer that
-  # can measure them returns one from `DrawingRenderer#gpu_timings`; the rest
+  # Per-pass GPU timings that a renderer measures with hardware queries
+  # (Metal counter sample buffers, Vulkan timestamp queries, OpenGL
+  # `GL_TIME_ELAPSED` / `GL_SAMPLES_PASSED` queries). A renderer that can
+  # measure them returns one from `DrawingRenderer#gpu_timings`; the rest
   # return `nil`, which callers show as unavailable.
   #
   # Measuring is off until `#enabled=` turns it on. Timestamps resolve a few

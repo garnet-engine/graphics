@@ -138,8 +138,11 @@ module Garnet::Graphics
     # testing their order does not change the image. Blended draws keep their
     # order and act as barriers, so nothing is batched across one. Skinned,
     # morphed, velocity-tracked and surface draws are never batched.
+    DEPTH_OPAQUE_SINGLE = Material3D.new(double_sided: false)
+    DEPTH_OPAQUE_DOUBLE = Material3D.new(double_sided: true)
     def self.collect(draws : Enumerable(Draw3D), pool : Pool? = nil, *,
-                     max_instances : Int32 = MAX_INSTANCES) : Array(self)
+                     max_instances : Int32 = MAX_INSTANCES,
+                     depth_only : Bool = false) : Array(self)
       raise ArgumentError.new("max_instances must be positive") unless max_instances > 0
       if pool
         pool.reset
@@ -155,7 +158,7 @@ module Garnet::Graphics
         elsif draw.skin || draw.surface || draw.morph_weights || draw.previous_transform
           groups << (pool ? pool.take(draw) : new(draw))
         else
-          key = key(draw)
+          key = depth_only && !draw.material.alpha.cutout? ? depth_key(draw) : key(draw)
           group = open[key]?
           if group && group.size < max_instances
             group.add(draw.transform)
@@ -174,6 +177,12 @@ module Garnet::Graphics
     # blended draws in their original order.
     def self.edge_phases(batches : Array(self)) : Tuple(Array(self), Array(self))
       batches.partition { |batch| !batch.draw.material.alpha.translucent? && !batch.draw.material.outline? }
+    end
+
+    private def self.depth_key(draw : Draw3D) : Key
+      mesh = draw.mesh
+      material = draw.material.double_sided? ? DEPTH_OPAQUE_DOUBLE : DEPTH_OPAQUE_SINGLE
+      {material, mesh.positions.object_id, mesh.indices.object_id, 0_u64, 0_u64, 0_u64, 0_u64}
     end
 
     private def self.key(draw : Draw3D) : Key
@@ -232,7 +241,20 @@ module Garnet::Graphics
           raise ArgumentError.new("Cascade splits must be strictly increasing positive distances")
         end
       end
-      @casters = casters.select { |draw| Shadow3D.casts?(draw) }
+      @casters = filter_casters(casters)
+    end
+
+    private def filter_casters(casters : Enumerable(Draw3D)) : Array(Draw3D)
+      if casters.is_a?(Indexable(Draw3D))
+        count = 0
+        casters.each { |draw| count += 1 if Shadow3D.casts?(draw) }
+        return casters.dup if casters.is_a?(Array(Draw3D)) && count == casters.size
+        result = Array(Draw3D).new(count)
+        casters.each { |draw| result << draw if Shadow3D.casts?(draw) }
+        result
+      else
+        casters.select { |draw| Shadow3D.casts?(draw) }
+      end
     end
 
     private def initialize(@view_projection, @target, *, adopt_casters @casters : Array(Draw3D),
@@ -417,6 +439,32 @@ module Garnet::Graphics
       end
     end
 
+    def point? : Bool
+      !@point.nil?
+    end
+
+    def each_face_projection(& : M ->) : Nil
+      if point = @point
+        projection = M.perspective((::Math::PI / 2).to_f32, 1_f32, point.near, point.range)
+        CUBE_AXES.each do |forward, up|
+          yield projection * M.look_at(point.position, point.position + forward, up)
+        end
+      elsif cascaded?
+        @cascades.each { |vp| yield vp }
+      else
+        yield view_projection
+      end
+    end
+
+    # Fills *dest* with casters intersecting *projection*'s clip volume without
+    # allocating a fresh array per cascade/face.
+    def filter_casters_into(projection : M, dest : Array(Draw3D)) : Nil
+      dest.clear
+      @casters.each do |draw|
+        dest << draw if draw.intersects_clip?(projection)
+      end
+    end
+
     def frames : Array(Frame3D)
       if point = @point
         projection = M.perspective((::Math::PI / 2).to_f32, 1_f32, point.near, point.range)
@@ -431,14 +479,19 @@ module Garnet::Graphics
     end
 
     private def frame(projection : M) : Frame3D
-      # Casters usually come already culled to this view: share them then
-      # rather than copying every one.
-      visible = if @casters.all?(&.intersects_clip?(projection))
-                  @casters
-                else
-                  @casters.select(&.intersects_clip?(projection))
-                end
-      Frame3D.adopt(visible, projection, target, Garnet::Color::WHITE, output: Output3D::Depth)
+      # Single-pass clip test: share @casters with zero allocation if all pass,
+      # otherwise allocate once at the first culled draw.
+      visible : Array(Draw3D)? = nil
+      @casters.each_with_index do |draw, idx|
+        if draw.intersects_clip?(projection)
+          visible << draw if visible
+        elsif visible.nil?
+          list = Array(Draw3D).new(@casters.size - 1)
+          idx.times { |i| list << @casters.unsafe_fetch(i) }
+          visible = list
+        end
+      end
+      Frame3D.adopt(visible || @casters, projection, target, Garnet::Color::WHITE, output: Output3D::Depth)
     end
   end
 
@@ -941,10 +994,14 @@ module Garnet::Graphics
     # draws in this frame, encoded into 24-bit RGB cleared to far depth (1.0).
     # Suitable as the depth input to `DepthOfField` and custom depth shaders.
     def depth_frame(target : RenderTarget = RenderTarget.new(@target.width, @target.height)) : self
-      opaque = if @draws.none?(&.material.alpha.translucent?)
+      count = 0
+      @draws.each { |draw| count += 1 unless draw.material.alpha.translucent? }
+      opaque = if count == @draws.size
                  @draws
                else
-                 @draws.reject(&.material.alpha.translucent?)
+                 list = Array(Draw3D).new(count)
+                 @draws.each { |draw| list << draw unless draw.material.alpha.translucent? }
+                 list
                end
       self.class.adopt(opaque, view_projection, target, Garnet::Color::WHITE, output: Output3D::Depth,
         outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)

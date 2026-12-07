@@ -515,11 +515,30 @@ module Garnet::Graphics
       output
     end
 
+    private def render_shadow_atlas_3d(faces : Array(Frame3D), tile : RenderTarget, cols : Int32, rows : Int32) : Texture?
+      nil
+    end
+
+    private def render_shadow_atlas_direct_3d(shadow : Shadow3D, tile : RenderTarget, cols : Int32, rows : Int32) : Texture?
+      nil
+    end
+
     private def render_shadow_3d(shadow : Shadow3D) : Texture
       with_pass_hint("shadow") do
+        if shadow.cascaded? || shadow.point?
+          tile = shadow.target
+          cols, rows = shadow.cascaded? ? {shadow.cascade_count, 1} : {3, 2}
+          if direct = render_shadow_atlas_direct_3d(shadow, tile, cols, rows)
+            return direct
+          end
+        end
         faces = shadow.frames
         return render_transient_3d(faces.first) if faces.size == 1
         tile = shadow.target
+        cols, rows = shadow.cascaded? ? {faces.size, 1} : {3, 2}
+        if direct = render_shadow_atlas_3d(faces, tile, cols, rows)
+          return direct
+        end
         if shadow.cascaded?
           target = RenderTarget.new(faces.size * tile.width, tile.height)
           images = faces.map { |face| render_transient_3d(face) }
@@ -550,8 +569,24 @@ module Garnet::Graphics
     EMPTY_SHADOW_FIELDS = Array(Float32).new(Environment3D::UNIFORM_MAX_LIGHTS * 24, 0_f32)
     EMPTY_CASCADES      = Array(Float32).new(60, 0_f32)
 
+    @__shared_shadow_inputs : Tuple(Shadow3D?, Array(BoundShadow3D), Tuple(Texture, Array(Float32), Array(Float32)))? = nil
+
+    private def same_shadow_spec?(cached_shadow : Shadow3D?, cached_bound : Array(BoundShadow3D),
+                                  shadow : Shadow3D?, bound : Array(BoundShadow3D)) : Bool
+      return false unless cached_shadow.same?(shadow)
+      return false unless cached_bound.size == bound.size
+      cached_bound.each_with_index do |entry, index|
+        other = bound[index]
+        return false unless entry.light_index == other.light_index && entry.settings.same?(other.settings)
+      end
+      true
+    end
+
     private def shadow_inputs_3d(frame : Frame3D) : Tuple(Texture, Array(Float32), Array(Float32))
       shadows = frame.shadows
+      if (shared = @__shared_shadow_inputs) && same_shadow_spec?(shared[0], shared[1], frame.shadow, shadows)
+        return shared[2]
+      end
       if shadows.empty?
         if settings = frame.shadow
           cascades = settings.cascaded? ? settings.cascade_uniforms : EMPTY_CASCADES
@@ -661,12 +696,60 @@ module Garnet::Graphics
     end
 
     @__render_storage_depth = 0
+    @__profile_frame_depth = 0
     @__frame_profiler : FrameProfiler?
     @__pass_hint : String?
 
     # Per-frame pass metrics and optional `GARNET_RENDER_DUMP` JSON writer.
     def frame_profiler : FrameProfiler
       @__frame_profiler ||= FrameProfiler.new(renderer_backend_name)
+    end
+
+    # Begins an explicit multi-pass profile frame. Must be paired with
+    # `#end_profile_frame` on the renderer thread.
+    def begin_profile_frame : Bool
+      outermost = @__profile_frame_depth == 0
+      profiler = frame_profiler
+      profiling = outermost && profiler.active?
+      if profiling
+        gpu_timings.try { |timings| timings.enabled = true } if profiler.dump_path
+        profiler.begin_frame
+      end
+      @__profile_frame_depth += 1
+      profiling
+    end
+
+    # Estimated resident GPU video memory in bytes (textures, buffers, and
+    # transient render targets), or 0 when the backend does not report it.
+    def vram_bytes : Int64
+      0_i64
+    end
+
+    # Finishes an explicit profile frame started by `#begin_profile_frame`.
+    def end_profile_frame(profiling : Bool) : Nil
+      @__profile_frame_depth -= 1 if @__profile_frame_depth > 0
+      if @__profile_frame_depth == 0
+        end_gpu_timing_frame
+        if profiling
+          frame_profiler.vram_bytes = vram_bytes
+          frame_profiler.end_frame(gpu_timings)
+        end
+      end
+    end
+
+    # Groups multiple top-level render calls (such as offscreen 3D viewport
+    # rendering plus editor UI compositing) into a single `FrameProfiler` and
+    # `GPUTimings` frame so all passes stay together in one snapshot.
+    def profile_frame(&)
+      profiling = begin_profile_frame
+      begin
+        yield
+      ensure
+        end_profile_frame(profiling)
+      end
+    end
+
+    private def end_gpu_timing_frame : Nil
     end
 
     # Short backend name recorded in `FrameDump` (e.g. `"gl"`, `"metal"`, `"vulkan"`, `"d3d12"`).
@@ -679,7 +762,7 @@ module Garnet::Graphics
       self.class.name
     end
 
-    private def with_pass_hint(hint : String, &)
+    def with_pass_hint(hint : String, &)
       previous = @__pass_hint
       @__pass_hint = hint
       begin
@@ -693,12 +776,19 @@ module Garnet::Graphics
       profiler = @__frame_profiler
       return yield unless profiler && profiler.recording?
       name = FrameProfiler.pass_name_for_3d(frame, @__pass_hint)
-      draws, instances, triangles = profiler.stats_3d(frame)
+      draws, instances, triangles, materials = profiler.stats_3d_detailed(frame)
       started = Time.instant
-      result = yield
+      alloc_start = profiler.push_pass_alloc
+      alloc_self = 0_i64
+      result = begin
+        yield
+      ensure
+        alloc_self = profiler.pop_pass_alloc(alloc_start)
+      end
       elapsed_ms = (Time.instant - started).total_milliseconds
       profiler.record_pass(RenderPassDump.new(name, frame.target.width, frame.target.height, frame.msaa,
-        FrameProfiler.format_name(frame.target.format), draws, instances, triangles, elapsed_ms))
+        FrameProfiler.format_name(frame.target.format), draws, instances, triangles, elapsed_ms,
+        materials: materials, allocated_bytes: alloc_self))
       result
     end
 
@@ -707,10 +797,17 @@ module Garnet::Graphics
       return yield unless profiler && profiler.recording?
       draw_count, instances, triangles = FrameProfiler.stats_for_2d(draws)
       started = Time.instant
-      result = yield
+      alloc_start = profiler.push_pass_alloc
+      alloc_self = 0_i64
+      result = begin
+        yield
+      ensure
+        alloc_self = profiler.pop_pass_alloc(alloc_start)
+      end
       elapsed_ms = (Time.instant - started).total_milliseconds
       profiler.record_pass(RenderPassDump.new(name, target.width, target.height, target.msaa,
-        FrameProfiler.format_name(target.format), draw_count, instances, triangles, elapsed_ms))
+        FrameProfiler.format_name(target.format), draw_count, instances, triangles, elapsed_ms,
+        allocated_bytes: alloc_self))
       result
     end
 
@@ -722,7 +819,7 @@ module Garnet::Graphics
     end
 
     private def render_scope(&)
-      outermost = @__render_storage_depth == 0
+      outermost = @__render_storage_depth == 0 && @__profile_frame_depth == 0
       profiler = frame_profiler
       profiling = outermost && profiler.active?
       if profiling
@@ -735,7 +832,10 @@ module Garnet::Graphics
       ensure
         @__render_storage_depth -= 1
         maintain_render_storage unless render_storage_active?
-        profiler.end_frame(gpu_timings) if profiling
+        if outermost
+          end_gpu_timing_frame
+          profiler.end_frame(gpu_timings) if profiling
+        end
       end
     end
 
@@ -800,6 +900,104 @@ module Garnet::Graphics
       render_scope { render_content(drawing, target, samples, false) }
     end
 
+    # Renders *drawing* directly into an existing *destination* texture of the
+    # same extent and format, updating it in place so callers holding a
+    # reference to *destination* sample the new frame without reallocation.
+    def render_into_texture(drawing : Drawing, destination : Texture, samples : Int32 = 1) : Texture
+      check
+      raise ArgumentError.new("Drawing samples must be 1 or 2") unless samples == 1 || samples == 2
+      info = destination.resource.info
+      target = RenderTarget.new(info.width, info.height, format: info.format)
+      render_scope do
+        mark = transient_targets.checkpoint
+        begin
+          internal = RenderTarget.new(target.width * samples, target.height * samples, format: target.format)
+          projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / target.width, -2_f32 / target.height)
+          if samples == 1
+            draws = acquire_draw_list
+            begin
+              append_drawing(drawing, internal, projection, draws, 1_f32, mark)
+              profile_2d_pass(@__pass_hint || "2d", target, draws) do
+                render_into(draws, target, destination)
+              end
+            ensure
+              release_draw_list(draws)
+            end
+          else
+            result = render_drawing_pass(drawing, internal, projection, samples.to_f32, true)
+            render_into([surface_draw(result)], target, destination)
+          end
+          destination
+        ensure
+          transient_targets.release_since(mark)
+        end
+      end
+    end
+
+    # Flattens a 2D *drawing* that uses only primitives, pictures, and
+    # scissor-eligible rectangle clips into a reusable `Array(Draw)` at
+    # `width`x`height` (1x samples). Returns nil if the drawing requires
+    # offscreen layers, effects, 3D views, surfaces, patterns, or non-scissor
+    # clips, so callers can fall back to `#render`.
+    def flatten_simple_2d?(drawing : Drawing, width : Int32, height : Int32) : Array(Draw)?
+      return nil unless supports_drawing_scissor? && width > 0 && height > 0
+      target = RenderTarget.new(width, height)
+      projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / width, -2_f32 / height)
+      draws = [] of Draw
+      return nil unless flatten_simple_ops(drawing, target, projection, draws, nil)
+      draws
+    end
+
+    private def flatten_simple_ops(drawing : Drawing, target : RenderTarget, projection : Garnet::Math::Mat4,
+                                   draws : Array(Draw), clip : DrawingScissor?) : Bool
+      drawing.each do |operation|
+        case operation
+        when PrimitiveOp
+          start_len = draws.size
+          append_primitive(operation, target, projection, draws, 1_f32, 0)
+          if clip
+            idx = start_len
+            while idx < draws.size
+              draw = draws.unsafe_fetch(idx)
+              return false unless draw.blend.source_over?
+              intersected = draw.drawing_scissor.try(&.intersect(clip)) || clip
+              if intersected.empty?
+                draws.delete_at(idx)
+              else
+                draw.drawing_scissor = intersected
+                draws[idx] = draw
+                idx += 1
+              end
+            end
+          else
+            idx = start_len
+            while idx < draws.size
+              return false unless draws.unsafe_fetch(idx).blend.source_over?
+              idx += 1
+            end
+          end
+        when PictureOp
+          return false unless flatten_simple_ops(operation.content, target, projection * operation.transform, draws, clip)
+        when RectangleClipOp
+          scissor = DrawingScissor.from_rectangle(operation.rectangle, projection * operation.transform, target)
+          return false unless scissor
+          next_clip = clip ? clip.intersect(scissor) : scissor
+          next if next_clip.empty?
+          return false unless flatten_simple_ops(operation.content, target, projection, draws, next_clip)
+        when LayerOp
+          next if operation.opacity == 0_f32
+          return false unless operation.opacity == 1_f32 && operation.mask.nil?
+          return false unless flatten_simple_ops(operation.content, target, projection, draws, clip)
+        when BlendOp
+          return false unless operation.mode.normal?
+          return false unless flatten_simple_ops(operation.content, target, projection, draws, clip)
+        else
+          return false
+        end
+      end
+      true
+    end
+
     private def render_content(drawing : Drawing, target : RenderTarget, samples : Int32, scratch : Bool) : Texture
       raise ArgumentError.new("Drawing samples must be 1 or 2") unless samples == 1 || samples == 2
       mark = transient_targets.checkpoint
@@ -823,7 +1021,7 @@ module Garnet::Graphics
 
     private def surface_draw(texture : Texture, opacity = 1_f32, mask : CoverageMask? = nil) : Draw
       material = Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear), Garnet::Color.new(1_f32, 1_f32, 1_f32, opacity), mask)
-      Draw.new(Drawing::QUAD, material, Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32, -2_f32))
+      Draw.new(Drawing::QUAD, material, SURFACE_DRAW_TRANSFORM)
     end
 
     private def effect_draw(texture : Texture, effect : ImageEffect) : Draw
@@ -849,17 +1047,57 @@ module Garnet::Graphics
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       draws = acquire_draw_list
+      profiler = @__frame_profiler
+      recording = !profiler.nil? && profiler.recording?
+      pass_started = recording ? Time.instant : nil
+      pass_alloc_start = recording ? profiler.not_nil!.push_pass_alloc : 0_i64
+      pass_alloc_popped = false
       begin
         append_drawing(drawing, target, projection, draws, pixel_scale, mark)
-        batched = DrawBatcher2D.batch(draws)
-        output = profile_2d_pass(@__pass_hint || "2d", target, batched) do
-          scratch ? render_transient(batched, target) : render(batched, target)
+        if scratch && (passthrough = passthrough_surface_texture(draws, target))
+          output = passthrough
+        else
+          batched = DrawBatcher2D.batch(draws)
+          if recording
+            pass_name = @__pass_hint || "2d"
+            draw_count, instances, triangles = FrameProfiler.stats_for_2d(batched)
+            output = scratch ? render_transient(batched, target) : render(batched, target)
+            alloc_self = profiler.not_nil!.pop_pass_alloc(pass_alloc_start)
+            pass_alloc_popped = true
+            elapsed_ms = (Time.instant - pass_started.not_nil!).total_milliseconds
+            profiler.not_nil!.record_pass(RenderPassDump.new(pass_name, target.width, target.height, target.msaa,
+              FrameProfiler.format_name(target.format), draw_count, instances, triangles, elapsed_ms,
+              allocated_bytes: alloc_self))
+          else
+            output = scratch ? render_transient(batched, target) : render(batched, target)
+          end
         end
         output
       ensure
+        if recording && !pass_alloc_popped
+          profiler.not_nil!.pop_pass_alloc(pass_alloc_start)
+        end
         release_draw_list(draws)
         transient_targets.release_since(mark, keep: scratch ? output : nil)
       end
+    end
+
+    private SURFACE_DRAW_TRANSFORM = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32, -2_f32)
+
+    private def passthrough_surface_texture(draws : Array(Draw), target : RenderTarget) : Texture?
+      return nil unless draws.size == 1
+      draw = draws.unsafe_fetch(0)
+      return nil unless draw.mesh.positions.same?(Drawing::QUAD.positions) && draw.blend.source_over? && draw.drawing_scissor.nil?
+      return nil unless draw.transform == SURFACE_DRAW_TRANSFORM
+      mat = draw.material
+      return nil unless mat.effect.nil? && mat.mask.nil? && mat.gradient.nil? && mat.tint == Garnet::Color::WHITE
+      region = mat.region
+      tex = region.texture
+      return nil unless tex.width == target.width && tex.height == target.height &&
+                        tex.resource.info.format == target.format &&
+                        region.x == 0_f32 && region.y == 0_f32 &&
+                        region.width == tex.width.to_f32 && region.height == tex.height.to_f32
+      tex
     end
 
     private def collapse_segment(draws : Array(Draw), target : RenderTarget, mark : Int32)
@@ -878,6 +1116,14 @@ module Garnet::Graphics
       else
         DisplacementVector.new(vector.x * (pixel_scale / target.width), vector.y * (pixel_scale / target.height))
       end
+    end
+
+    protected def gpu_scope(name : String, *, count_fragments : Bool = true, &)
+      yield
+    end
+
+    protected def with_shadow_atlas_scope(&)
+      yield
     end
 
     private def supports_drawing_scissor? : Bool
@@ -1010,16 +1256,32 @@ module Garnet::Graphics
     @[NoInline]
     private def append_view3d(operation : View3DOp, target : RenderTarget, projection : Garnet::Math::Mat4, draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
       frame = operation.frame
-      if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
-        refl_draws = frame.reject { |d| d.material.receives_planar_reflection? || d.material.alpha.translucent? }
-        refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format, msaa: frame.target.msaa)
-        refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
-        refl_tex = with_pass_hint("reflection") { render_transient_3d(refl_frame) }
-        frame = frame.with_reflection_texture(refl_tex)
+      previous_shadows = @__shared_shadow_inputs
+      with_shadow_atlas_scope do
+        begin
+          if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
+            # Share one shadow atlas between the reflection pass and the main
+            # pass instead of rendering every shadow cascade twice per frame.
+            if frame.shadow || !frame.shadows.empty?
+              shared = shadow_inputs_3d(frame)
+              @__shared_shadow_inputs = {frame.shadow, frame.shadows, shared}
+            end
+            refl_count = 0
+            frame.each { |d| refl_count += 1 unless d.material.receives_planar_reflection? || d.material.alpha.translucent? }
+            refl_draws = Array(Draw3D).new(refl_count)
+            frame.each { |d| refl_draws << d unless d.material.receives_planar_reflection? || d.material.alpha.translucent? }
+            refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format, msaa: frame.target.msaa)
+            refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
+            refl_tex = with_pass_hint("reflection") { render_transient_3d(refl_frame) }
+            frame = frame.with_reflection_texture(refl_tex)
+          end
+          texture = render_transient_3d(frame)
+          draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
+          collapse_segment(draws, target, mark)
+        ensure
+          @__shared_shadow_inputs = previous_shadows
+        end
       end
-      texture = render_transient_3d(frame)
-      draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
-      collapse_segment(draws, target, mark)
     end
 
     @[NoInline]
@@ -1070,56 +1332,111 @@ module Garnet::Graphics
         effect, index = fuse ? next_effect(effects, index) : {effects[index], index + 1}
         case effect
         when GaussianBlur
-          sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
-          wanted = blur_reduction({sigma_x, sigma_y}.min, work_target)
-          while reduction < wanted
-            reduction *= 2
-            content = render_transient([surface_draw(content)], reduced(work_target, reduction))
-          end
-          small = reduced(work_target, reduction)
-          if sigma_x > 0
-            content = render_transient([effect_draw(content, BlurPass.new(sigma_x / reduction, true))], small)
-          end
-          if sigma_y > 0
-            content = render_transient([effect_draw(content, BlurPass.new(sigma_y / reduction, false))], small)
+          with_pass_hint("post.blur") do
+            sigma_x, sigma_y = blur_pixels(effect, projection, work_target, pixel_scale)
+            wanted = blur_reduction({sigma_x, sigma_y}.min, work_target)
+            while reduction < wanted
+              reduction *= 2
+              content = render_transient([surface_draw(content)], reduced(work_target, reduction))
+            end
+            small = reduced(work_target, reduction)
+            if sigma_x > 0
+              content = render_transient([effect_draw(content, BlurPass.new(sigma_x / reduction, true))], small)
+            end
+            if sigma_y > 0
+              content = render_transient([effect_draw(content, BlurPass.new(sigma_y / reduction, false))], small)
+            end
           end
         when ColorMatrix
-          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+          with_pass_hint("post.grade") do
+            gpu_scope("post.grade", count_fragments: false) do
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            end
+          end
         when Bloom
           if fuse && effect.intensity > 0_f32 && index < effects.size &&
              (graded = bloom_grade(*next_effect(effects, index)))
             # The bloom's composite happens in the grade after it.
             grade, index = graded
-            accum, levels = bloom_pyramid(content, reduced(work_target, reduction), effect)
+            accum, levels = with_pass_hint("post.bloom") do
+              gpu_scope("post.bloom", count_fragments: false) do
+                bloom_pyramid(content, reduced(work_target, reduction), effect)
+              end
+            end
             fused = ColorGrade.new(tone_map: grade.tone_map, vignette: grade.vignette, bloom: accum,
               bloom_intensity: effect.intensity / levels)
             work_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8) if fused.tone_map
-            content = render_transient([effect_draw(content, fused)], reduced(work_target, reduction))
+            with_pass_hint("post.grade") do
+              gpu_scope("post.grade", count_fragments: false) do
+                content = render_transient([effect_draw(content, fused)], reduced(work_target, reduction))
+              end
+            end
           else
-            content = apply_bloom(content, reduced(work_target, reduction), effect)
+            with_pass_hint("post.bloom") do
+              gpu_scope("post.bloom", count_fragments: false) do
+                content = apply_bloom(content, reduced(work_target, reduction), effect)
+              end
+            end
           end
         when DepthOfField
-          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+          with_pass_hint("post.dof") do
+            gpu_scope("post.dof", count_fragments: false) do
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            end
+          end
         when DepthOfField3D
-          depth_tex = render_transient_3d(effect.frame.depth_frame)
+          depth_target = if work_target.width >= 640 && work_target.height >= 480
+                           RenderTarget.new(work_target.width // 2, work_target.height // 2)
+                         else
+                           RenderTarget.new(work_target.width, work_target.height)
+                         end
+          depth_tex = render_transient_3d(effect.frame.depth_frame(depth_target))
           resolved = DepthOfField.new(depth_tex, focus_distance: effect.focus_distance,
             focus_range: effect.focus_range, near: effect.near, far: effect.far,
             near_radius: effect.near_radius, far_radius: effect.far_radius,
             orthographic: effect.orthographic?)
-          content = render_transient([effect_draw(content, resolved)], reduced(work_target, reduction))
+          with_pass_hint("post.dof") do
+            gpu_scope("post.dof", count_fragments: false) do
+              content = render_transient([effect_draw(content, resolved)], reduced(work_target, reduction))
+            end
+          end
         when Vignette
-          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+          if effect.intensity > 0_f32
+            with_pass_hint("post.grade") do
+              gpu_scope("post.grade", count_fragments: false) do
+                content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+              end
+            end
+          end
         when ToneMap
           sdr_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8)
-          content = render_transient([effect_draw(content, effect)], reduced(sdr_target, reduction))
+          with_pass_hint("post.grade") do
+            gpu_scope("post.grade", count_fragments: false) do
+              content = render_transient([effect_draw(content, effect)], reduced(sdr_target, reduction))
+            end
+          end
           work_target = sdr_target
         when ColorGrade
           work_target = RenderTarget.new(work_target.width, work_target.height, format: ColorFormat::RGBA8) if effect.tone_map
-          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+          with_pass_hint("post.grade") do
+            gpu_scope("post.grade", count_fragments: false) do
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            end
+          end
         when Antialias
-          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+          with_pass_hint("post.aa") do
+            gpu_scope("post.aa", count_fragments: false) do
+              content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+            end
+          end
         when ColorLUT
-          content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction)) if effect.intensity > 0_f32
+          if effect.intensity > 0_f32
+            with_pass_hint("post.grade") do
+              gpu_scope("post.grade", count_fragments: false) do
+                content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
+              end
+            end
+          end
         when SSRPass, TAAPass, MotionBlurPass, UpscalerPass, Lighting2DPass, CanvasShaderPass, MsdfTextEffect
           content = render_transient([effect_draw(content, effect)], reduced(work_target, reduction))
         else
@@ -1127,8 +1444,13 @@ module Garnet::Graphics
         end
         transient_targets.release_since(effect_mark, keep: content)
       end
-      draws << surface_draw(content)
-      collapse_segment(draws, target, mark)
+      if draws.empty? && content.width == target.width && content.height == target.height && content.resource.info.format == target.format
+        transient_targets.release_since(mark, keep: content)
+        draws << surface_draw(content)
+      else
+        draws << surface_draw(content)
+        collapse_segment(draws, target, mark)
+      end
     end
 
     # The effect at *index* in *effects* and the index after it, fusing a

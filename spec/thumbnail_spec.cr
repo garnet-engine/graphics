@@ -47,6 +47,33 @@ describe "Garnet::Graphics::Thumbnail.render" do
     pixels[0, 4].should eq(Bytes[0, 0, 0, 0])
   end
 
+  it "samples material base textures, UV wrapping, and alpha cutout" do
+    # 4×4 sRGB texture: green opaque texels with alpha=255
+    tex_bytes = Bytes.new(4 * 4 * 4) do |index|
+      case index % 4
+      when 1 then 255_u8
+      when 3 then 255_u8
+      else        0_u8
+      end
+    end
+    texture = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(4, 4, tex_bytes))
+    material = Garnet::Graphics::Material3D.new(texture: texture)
+    draw = Garnet::Graphics::Draw3D.new(Garnet::Graphics::Mesh3D::PLANE, Garnet::Math::Mat4.identity, material: material)
+    image = Thumb.decode(Thumb.render([draw], 32)) || fail "Not a thumbnail"
+    center = image.bytes[(16 * 32 + 16) * 4, 4]
+    center[3].should eq(255)
+    center[1].should be > 100
+    center[0].should eq(0)
+    center[2].should eq(0)
+
+    # Alpha cutout discards transparent texels
+    clear_tex = Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(2, 2, Bytes.new(16, 0_u8)))
+    cutout = Garnet::Graphics::Material3D.new(texture: clear_tex, alpha: Garnet::Graphics::Alpha3D::Cutout, cutoff: 0.5_f32)
+    cutout_draw = Garnet::Graphics::Draw3D.new(Garnet::Graphics::Mesh3D::PLANE, Garnet::Math::Mat4.identity, material: cutout)
+    cutout_img = Thumb.decode(Thumb.render([cutout_draw], 16)) || fail "Not a thumbnail"
+    cutout_img.bytes.all?(&.zero?).should be_true
+  end
+
   it "renders nothing visible without draws" do
     image = Thumb.decode(Thumb.render([] of Garnet::Graphics::Draw3D, 8)) || fail "Not a thumbnail"
     image.bytes.all?(&.zero?).should be_true

@@ -230,6 +230,10 @@ module Garnet::Graphics
       end
       return if now - last < interval
       @__last_auto_collect = now
+      collect_automatic
+    end
+
+    private def collect_automatic : Nil
       collect
     end
 

@@ -338,7 +338,7 @@ module Garnet::Graphics
   # ink = Graphics::Material3D.new(tint: Color.hex("#1a1014"), unlit: true, double_sided: false,
   #   outline_pixels: 2, outline_distance: 30)
   # ```
-  struct Material3D
+  class Material3D
     EMPTY_MAPS = Tuple(MaterialMap3D?, MaterialMap3D?, MaterialMap3D?, MaterialMap3D?).new(nil, nil, nil, nil)
     getter tint : Garnet::Color
     getter texture : Texture?
@@ -370,6 +370,7 @@ module Garnet::Graphics
     getter uv_set : Int32
     # Baked diffuse light replacing ambient and probe light; see `Lightmap3D`.
     getter lightmap : Lightmap3D?
+    @cached_hash : UInt64 = 0_u64
 
     def initialize(@tint = Garnet::Color::WHITE, @texture = nil, @sampler = Sampler3D.new,
                    @alpha = Alpha3D::Opaque, cutoff : Number = 0.5_f32, @unlit = false, @double_sided = true,
@@ -405,6 +406,67 @@ module Garnet::Graphics
       if atlas = region
         raise ArgumentError.new("3D region must refer to the material's texture") unless @texture.not_nil!.resource.same?(atlas.texture.resource)
       end
+      @cached_hash = compute_hash
+    end
+
+    protected getter cached_hash : UInt64
+
+    def clone : self
+      self
+    end
+
+    def hash(hasher)
+      @cached_hash.hash(hasher)
+    end
+
+    def ==(other : self) : Bool
+      return true if self.same?(other)
+      return false unless @cached_hash == other.cached_hash
+      @tint == other.tint &&
+        @texture == other.texture &&
+        @region == other.region &&
+        @sampler == other.sampler &&
+        @alpha == other.alpha &&
+        @cutoff == other.cutoff &&
+        @unlit == other.unlit? &&
+        @double_sided == other.double_sided? &&
+        @casts_shadow == other.casts_shadow? &&
+        @program == other.program &&
+        @physical == other.physical &&
+        @parameters == other.parameters &&
+        @outline_pixels == other.outline_pixels &&
+        @outline_distance == other.outline_distance &&
+        @soft_depth == other.soft_depth &&
+        @reads_scene_depth == other.reads_scene_depth? &&
+        @depth_write == other.depth_write? &&
+        @receives_planar_reflection == other.receives_planar_reflection? &&
+        @uv_set == other.uv_set &&
+        @lightmap == other.lightmap
+    end
+
+    private def compute_hash : UInt64
+      hasher = Crystal::Hasher.new
+      hasher = @tint.hash(hasher)
+      hasher = @texture.hash(hasher)
+      hasher = @region.hash(hasher)
+      hasher = @sampler.hash(hasher)
+      hasher = @alpha.hash(hasher)
+      hasher = @cutoff.hash(hasher)
+      hasher = @unlit.hash(hasher)
+      hasher = @double_sided.hash(hasher)
+      hasher = @casts_shadow.hash(hasher)
+      hasher = @program.hash(hasher)
+      hasher = @physical.hash(hasher)
+      hasher = @parameters.hash(hasher)
+      hasher = @outline_pixels.hash(hasher)
+      hasher = @outline_distance.hash(hasher)
+      hasher = @soft_depth.hash(hasher)
+      hasher = @reads_scene_depth.hash(hasher)
+      hasher = @depth_write.hash(hasher)
+      hasher = @receives_planar_reflection.hash(hasher)
+      hasher = @uv_set.hash(hasher)
+      hasher = @lightmap.hash(hasher)
+      hasher.result
     end
 
     # :nodoc:

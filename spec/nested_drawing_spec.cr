@@ -89,3 +89,24 @@ it "intersects nested rectangular clips into a single scissored pass and drops e
   renderer.recorded_draws.size.should eq(1)
   renderer.recorded_draws.first.drawing_scissor.should eq(Garnet::Graphics::DrawingScissor.new(6, 4, 12, 12))
 end
+
+it "preserves intersected drawing scissors in flatten_simple_2d?" do
+  renderer = ScissorDrawingRenderer.new
+  mesh = Garnet::Graphics::Drawing.quad
+  material = Garnet::Graphics::Material.new(Garnet::Graphics::TextureRegion.new(Garnet::Graphics::Drawing.white))
+  inner = Garnet::Graphics::Drawing.record { |canvas| canvas.draw_mesh(mesh, material) }
+  inner_clip = Garnet::Graphics::RectangleClipOp.new(
+    inner,
+    Garnet::Graphics::RectangleClip.new(100_f32, 100_f32),
+    Garnet::Math::Mat4.identity.translate(20_f32, 40_f32),
+  )
+  outer_clip = Garnet::Graphics::RectangleClipOp.new(
+    Garnet::Graphics::Drawing.adopt([inner_clip.as(Garnet::Graphics::DrawingOp)]),
+    Garnet::Graphics::RectangleClip.new(80_f32, 80_f32),
+    Garnet::Math::Mat4.identity.translate(10_f32, 50_f32),
+  )
+  drawing = Garnet::Graphics::Drawing.adopt([outer_clip.as(Garnet::Graphics::DrawingOp)])
+  draws = renderer.flatten_simple_2d?(drawing, 200, 200).should_not be_nil
+  draws.size.should eq(1)
+  draws.first.drawing_scissor.should eq(Garnet::Graphics::DrawingScissor.new(20, 50, 90, 130))
+end
