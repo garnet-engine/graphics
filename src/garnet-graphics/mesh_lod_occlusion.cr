@@ -198,8 +198,9 @@ module Garnet::Graphics
         @live_tris = tcount
         @preserve_seams = options.preserve_seams
         @lock_boundaries = options.lock_boundaries
+        pos_arr = mesh.positions.to_a
         @pos = Array(Garnet::Math::Vec3).new(vcount) do |v_idx|
-          Garnet::Math::Vec3.new(mesh.positions[v_idx * 3], mesh.positions[v_idx * 3 + 1], mesh.positions[v_idx * 3 + 2])
+          Garnet::Math::Vec3.new(pos_arr[v_idx * 3], pos_arr[v_idx * 3 + 1], pos_arr[v_idx * 3 + 2])
         end
         @quadrics = Array(Quadric).new(vcount) { Quadric.new }
         @pos_id = Array(Int32).new(vcount, 0)
@@ -322,10 +323,11 @@ module Garnet::Graphics
         pos_edge_counts = {} of Tuple(Int32, Int32) => Int32
         pos_edge_tri = {} of Tuple(Int32, Int32) => Int32
 
+        idx_arr = indices.to_a
         tcount.times do |t_idx|
-          va = indices[t_idx * 3].to_i
-          vb = indices[t_idx * 3 + 1].to_i
-          vc = indices[t_idx * 3 + 2].to_i
+          va = idx_arr[t_idx * 3].to_i
+          vb = idx_arr[t_idx * 3 + 1].to_i
+          vc = idx_arr[t_idx * 3 + 2].to_i
           @tri_a[t_idx], @tri_b[t_idx], @tri_c[t_idx] = va, vb, vc
           if va == vb || vb == vc || vc == va
             @tri_alive[t_idx] = false
