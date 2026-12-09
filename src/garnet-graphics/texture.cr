@@ -248,6 +248,18 @@ module Garnet::Graphics
       resource.mipmaps?
     end
 
+    # Returns a texture referencing the same source with full mipmap generation
+    # enabled (useful when binding an equirectangular skybox as a roughness-aware
+    # `SpecularEnvironment3D`). Returns `self` when mipmaps are already enabled
+    # or when backed by a GPU-only native texture source.
+    def with_mipmaps : Texture
+      return self if resource.mipmaps?
+      source = resource.source.as?(Content::Source)
+      decoder = resource.decoder
+      return self unless source && decoder
+      Texture.new(TextureResource.new(resource.info, source, decoder, mipmaps: true, layout: resource.layout))
+    end
+
     def to_gpu(renderer)
       renderer.prepare(self)
     end

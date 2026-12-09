@@ -59,13 +59,15 @@ public int garnetLightCount() { return int(draw.environment[0].w); }
 // `garnetAmbient()` so they pick up baked lighting.
 public float3 garnetIndirect(Varyings input) {
     if (hasLightmap()) return lightmapIrradiance(input);
+    float3 n = dot(input.worldNormal, input.worldNormal) > 0.0
+        ? normalize(input.worldNormal)
+        : float3(0.0, 1.0, 0.0);
     if (hasProbeVolume()) {
-        float3 n = dot(input.worldNormal, input.worldNormal) > 0.0
-            ? normalize(input.worldNormal)
-            : float3(0.0, 1.0, 0.0);
         return probeVolumeIrradiance(input.worldPosition, n);
     }
-    return draw.environment[0].rgb;
+    float3 probe = diffuseProbe(n, draw.diffuseProbe[0].rgb, draw.diffuseProbe[1].rgb,
+        draw.diffuseProbe[2].rgb, draw.diffuseProbe[3].rgb, draw.diffuseProbe[4].rgb, draw.diffuseProbe[5].rgb);
+    return draw.environment[0].rgb + probe;
 }
 // Ambient light color, already scaled.
 public float3 garnetAmbient() { return draw.environment[0].rgb; }

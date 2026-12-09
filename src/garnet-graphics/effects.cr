@@ -8,12 +8,13 @@ module Garnet::Graphics
   end
 
   # Maps premultiplied linear HDR to SDR using exposure and a tone-mapping curve
-  # (`Reinhard`, luminance-preserving `Filmic`, or Narkowicz `ACES`).
+  # (`Reinhard`, luminance-preserving `Filmic`, Narkowicz `ACES`, or `AGX`).
   class ToneMap < ImageEffect
     enum Mode
       Reinhard
       Filmic
       ACES
+      AGX
     end
 
     getter exposure : Float32

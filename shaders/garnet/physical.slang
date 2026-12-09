@@ -318,14 +318,18 @@ public float3 specularEnvironment(Sampler2D image, float3 normal, float3 eye, fl
     float3 tangent = normalize(cross(axis, direction));
     float3 bitangent = cross(direction, tangent);
     float spread = roughness * roughness;
-    float3 radiance = image.Sample(environmentUV(direction, flip)).rgb;
-    float3 broad = image.Sample(environmentUV(normalize(direction + tangent * spread), flip)).rgb
-                 + image.Sample(environmentUV(normalize(direction - tangent * spread), flip)).rgb
-                 + image.Sample(environmentUV(normalize(direction + bitangent * spread), flip)).rgb
-                 + image.Sample(environmentUV(normalize(direction - bitangent * spread), flip)).rgb;
+    float mip = spread * 5.0;
+    float3 radiance = image.SampleLevel(environmentUV(direction, flip), mip).rgb;
+    float3 broad = image.SampleLevel(environmentUV(normalize(direction + tangent * spread), flip), mip).rgb
+                 + image.SampleLevel(environmentUV(normalize(direction - tangent * spread), flip), mip).rgb
+                 + image.SampleLevel(environmentUV(normalize(direction + bitangent * spread), flip), mip).rgb
+                 + image.SampleLevel(environmentUV(normalize(direction - bitangent * spread), flip), mip).rgb;
+    float ndv = clamp(dot(normal, eye), 0.0, 1.0);
     float3 f0 = lerp(float3(0.04), albedo, metallic);
-    float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - max(dot(normal, eye), 0.0), 5.0);
-    return lerp(radiance, broad * 0.25, spread * 0.8) * fresnel * intensity;
+    float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
+    // Rough metals retain multi-scatter grazing energy instead of darkening out.
+    float3 energyComp = float3(1.0) + f0 * (spread * 0.45 * metallic);
+    return lerp(radiance, broad * 0.25, spread * 0.8) * fresnel * energyComp * intensity;
 }
 
 // Applies local AABB box-projection parallax correction to a reflection direction.

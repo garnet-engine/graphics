@@ -342,7 +342,7 @@ float4 blurFragment(Varyings input) : SV_Target {
     return finishDraw(c, input);
 }
 
-// Exposure, then a curve: 0 Reinhard, 1 filmic, 2 ACES.
+// Exposure, then a curve: 0 Reinhard, 1 filmic, 2 ACES, 3 AgX.
 public struct ToneMapParams {
     public float exposure;
     public float curve;
@@ -350,10 +350,39 @@ public struct ToneMapParams {
 
 [[vk::binding(4, 0)]] ConstantBuffer<ToneMapParams> toneMap;
 
+// Troy Sobotka's AgX (Benjamin Wrensch polynomial approximation) returning
+// linear SDR [0, 1] so `finishDraw` / sRGB render targets encode once.
+float3 agxToneMap(float3 exposed) {
+    float3 v = float3(
+        dot(exposed, float3(0.842479062253094, 0.0784335999999992, 0.0792237451477643)),
+        dot(exposed, float3(0.0423282422610123, 0.878468636469772, 0.0791661274605434)),
+        dot(exposed, float3(0.0423756549057051, 0.0784336, 0.879142973793104))
+    );
+    v = clamp(log2(max(v, float3(1e-10))), -12.47393, 4.026069);
+    v = (v + 12.47393) / 16.5;
+    float3 x2 = v * v;
+    float3 x4 = x2 * x2;
+    v = 15.5 * x4 * x2
+      - 40.14 * x4 * v
+      + 31.96 * x4
+      - 6.868 * x2 * v
+      + 0.4298 * x2
+      + 0.1191 * v
+      - 0.00232;
+    float3 srgb = float3(
+        dot(v, float3(1.19687900512017, -0.0980208811401368, -0.0990297440797205)),
+        dot(v, float3(-0.0528968517574562, 1.15190312990417, -0.0989611768448433)),
+        dot(v, float3(-0.0529716355144438, -0.0980434501171241, 1.15107367264116))
+    );
+    return pow(clamp(srgb, 0.0, 1.0), float3(2.2));
+}
+
 // Maps exposed straight HDR color to SDR along *curve*.
 float3 toneMapCurve(float3 exposed, float curve) {
     float3 mapped;
-    if (curve > 1.5) {
+    if (curve > 2.5) {
+        mapped = agxToneMap(exposed);
+    } else if (curve > 1.5) {
         mapped = clamp((exposed * (2.51 * exposed + 0.03)) / (exposed * (2.43 * exposed + 0.59) + 0.14), 0.0, 1.0);
     } else if (curve > 0.5) {
         float luma = dot(exposed, float3(0.2126, 0.7152, 0.0722));
