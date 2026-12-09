@@ -5,8 +5,15 @@ module Garnet::Graphics
   # Result of Quadric Error Metric (QEM) mesh simplification.
   record SimplifiedMesh, mesh : Mesh3D, error : Float32, ratio : Float32
 
+  # Options controlling Quadric Error Metric (QEM) mesh simplification.
+  record SimplifyOptions,
+    preserve_seams : Bool = true,
+    lock_boundaries : Bool = false,
+    max_error : Float32 = Float32::INFINITY
+
   # Automatic mesh LOD generator using Garland–Heckbert Quadric Error Metric (QEM)
-  # iterative edge collapse while preserving boundaries, normals, UVs, colors and tangents.
+  # iterative edge collapse while preserving open boundaries, UV/attribute seams,
+  # normals, UVs, colors and orthonormal tangents.
   module MeshSimplifier
     # Symmetric 4×4 error quadric stored in 10 upper-triangular Float64 entries.
     private struct Quadric
@@ -88,14 +95,18 @@ module Garnet::Graphics
       end
     end
 
+    # Collapse candidate keeping `dst` alive and collapsing `src` into `dst`
+    # (or, when `synced` is true, synchronously collapsing every twin vertex pair
+    # between `pos_id(dst)` and `pos_id(src)` to `pos` so UV seams stay watertight).
     private record Candidate,
       cost : Float64,
-      v0 : Int32,
-      v1 : Int32,
-      rev0 : Int32,
-      rev1 : Int32,
+      dst : Int32,
+      src : Int32,
+      rev_dst : Int32,
+      rev_src : Int32,
       pos : Garnet::Math::Vec3,
-      blend : Float32
+      blend : Float32,
+      synced : Bool = false
 
     private class MinHeap
       @items = [] of Candidate
@@ -121,8 +132,8 @@ module Garnet::Graphics
 
       private def less?(first : Candidate, second : Candidate) : Bool
         return first.cost < second.cost if first.cost != second.cost
-        return first.v0 < second.v0 if first.v0 != second.v0
-        first.v1 < second.v1
+        return first.dst < second.dst if first.dst != second.dst
+        first.src < second.src
       end
 
       private def sift_up(idx : Int32) : Nil
@@ -151,6 +162,7 @@ module Garnet::Graphics
 
     private class QemContext
       BOUNDARY_WEIGHT = 100.0
+      SEAM_WEIGHT     =  25.0
 
       getter live_tris : Int32
       getter max_cost : Float64 = 0.0
@@ -158,6 +170,12 @@ module Garnet::Graphics
 
       @pos : Array(Garnet::Math::Vec3)
       @quadrics : Array(Quadric)
+      @pos_id : Array(Int32)
+      @pos_verts : Array(Array(Int32))
+      @pos_quadrics : Array(Quadric)
+      @pos_boundary : Array(Bool)
+      @pos_seam : Array(Bool)
+      @pos_locked : Array(Bool)
       @rev : Array(Int32)
       @alive : Array(Bool)
       @v_tris : Array(Array(Int32))
@@ -171,15 +189,25 @@ module Garnet::Graphics
       @tri_c : Array(Int32)
       @tri_alive : Array(Bool)
       @heap : MinHeap
+      @preserve_seams : Bool
+      @lock_boundaries : Bool
 
-      def initialize(mesh : Mesh3D)
+      def initialize(mesh : Mesh3D, options : SimplifyOptions = SimplifyOptions.new)
         vcount = mesh.vertex_count
         tcount = mesh.indices.size // 3
         @live_tris = tcount
+        @preserve_seams = options.preserve_seams
+        @lock_boundaries = options.lock_boundaries
         @pos = Array(Garnet::Math::Vec3).new(vcount) do |v_idx|
           Garnet::Math::Vec3.new(mesh.positions[v_idx * 3], mesh.positions[v_idx * 3 + 1], mesh.positions[v_idx * 3 + 2])
         end
         @quadrics = Array(Quadric).new(vcount) { Quadric.new }
+        @pos_id = Array(Int32).new(vcount, 0)
+        @pos_verts = [] of Array(Int32)
+        @pos_quadrics = [] of Quadric
+        @pos_boundary = [] of Bool
+        @pos_seam = [] of Bool
+        @pos_locked = [] of Bool
         @rev = Array(Int32).new(vcount, 0)
         @alive = Array(Bool).new(vcount, true)
         @v_tris = Array(Array(Int32)).new(vcount) { [] of Int32 }
@@ -194,16 +222,29 @@ module Garnet::Graphics
         @tri_alive = Array(Bool).new(tcount, true)
         @heap = MinHeap.new
 
+        init_position_clusters(mesh.bounds)
         init_topology(mesh.indices, tcount)
       end
 
-      def decimate(target_triangles : Int32) : Nil
+      def decimate(target_triangles : Int32, max_error : Float32 = Float32::INFINITY) : Nil
+        max_cost_sq = max_error.finite? ? max_error.to_f64 * max_error.to_f64 : Float64::INFINITY
         while @live_tris > target_triangles && !@heap.empty?
           cand = @heap.pop
+          break if cand.cost > max_cost_sq
           next unless valid_candidate?(cand)
-          next if flips_normal?(cand.v0, cand.v1, cand.pos)
-          apply_collapse(cand)
+          if cand.synced
+            apply_synced_collapse(cand)
+          else
+            next if flips_normal?(cand.dst, cand.src, cand.pos)
+            apply_single_collapse(cand)
+          end
         end
+      end
+
+      def current_error : Float32
+        qem_err = ::Math.sqrt(@max_cost)
+        edge_err = @max_collapse_dist * 0.1
+        (qem_err > edge_err ? qem_err : edge_err).to_f32
       end
 
       def build_mesh(fallback : Mesh3D) : Mesh3D
@@ -243,9 +284,43 @@ module Garnet::Graphics
         )
       end
 
+      private def init_position_clusters(bounds : Garnet::Math::Bounds3D) : Nil
+        diag = (bounds.maximum - bounds.minimum).length
+        eps = {diag * 1e-5_f32, 1e-6_f32}.max.to_f64
+        inv_eps = 1.0 / eps
+        buckets = {} of Tuple(Int64, Int64, Int64) => Int32
+
+        @pos.each_with_index do |point, v_idx|
+          key = {(point.x.to_f64 * inv_eps).round.to_i64,
+                 (point.y.to_f64 * inv_eps).round.to_i64,
+                 (point.z.to_f64 * inv_eps).round.to_i64}
+          pid = buckets[key]?
+          unless pid
+            pid = @pos_verts.size
+            buckets[key] = pid
+            @pos_verts << [] of Int32
+            @pos_quadrics << Quadric.new
+            @pos_boundary << false
+            @pos_seam << false
+            @pos_locked << false
+          end
+          @pos_id[v_idx] = pid
+          @pos_verts[pid] << v_idx
+        end
+
+        @pos_verts.each_with_index do |verts, pid|
+          if verts.size > 1
+            @pos_seam[pid] = true
+            @pos_locked[pid] = true if verts.size > 2
+          end
+        end
+      end
+
       private def init_topology(indices : Stream(UInt32), tcount : Int32) : Nil
         edge_counts = {} of Tuple(Int32, Int32) => Int32
         edge_tri = {} of Tuple(Int32, Int32) => Int32
+        pos_edge_counts = {} of Tuple(Int32, Int32) => Int32
+        pos_edge_tri = {} of Tuple(Int32, Int32) => Int32
 
         tcount.times do |t_idx|
           va = indices[t_idx * 3].to_i
@@ -264,9 +339,12 @@ module Garnet::Graphics
           record_edge(va, vb, t_idx, edge_counts, edge_tri)
           record_edge(vb, vc, t_idx, edge_counts, edge_tri)
           record_edge(vc, va, t_idx, edge_counts, edge_tri)
+          record_pos_edge(va, vb, t_idx, pos_edge_counts, pos_edge_tri)
+          record_pos_edge(vb, vc, t_idx, pos_edge_counts, pos_edge_tri)
+          record_pos_edge(vc, va, t_idx, pos_edge_counts, pos_edge_tri)
         end
 
-        add_boundary_penalties(edge_counts, edge_tri)
+        classify_boundaries_and_seams(edge_counts, edge_tri, pos_edge_counts, pos_edge_tri)
         edge_counts.each_key { |(u, v)| push_edge(u, v) }
       end
 
@@ -281,6 +359,10 @@ module Garnet::Graphics
         @quadrics[va] = @quadrics[va] + q
         @quadrics[vb] = @quadrics[vb] + q
         @quadrics[vc] = @quadrics[vc] + q
+        pa, pb, pc = @pos_id[va], @pos_id[vb], @pos_id[vc]
+        @pos_quadrics[pa] = @pos_quadrics[pa] + q
+        @pos_quadrics[pb] = @pos_quadrics[pb] + q if pb != pa
+        @pos_quadrics[pc] = @pos_quadrics[pc] + q if pc != pa && pc != pb
       end
 
       private def record_edge(u : Int32, v : Int32, t_idx : Int32,
@@ -291,36 +373,209 @@ module Garnet::Graphics
         tri_map[key] = t_idx
       end
 
-      private def add_boundary_penalties(counts : Hash(Tuple(Int32, Int32), Int32),
-                                         tri_map : Hash(Tuple(Int32, Int32), Int32)) : Nil
-        counts.each do |(u, v), count|
-          next unless count == 1
-          t_idx = tri_map[{u, v}]
-          p0, p1, p2 = @pos[@tri_a[t_idx]], @pos[@tri_b[t_idx]], @pos[@tri_c[t_idx]]
-          tri_n = (p1 - p0).cross(p2 - p0)
-          edge = @pos[v] - @pos[u]
-          bn = edge.cross(tri_n)
-          len = ::Math.sqrt(bn.dot(bn).to_f64)
-          next if len <= 1e-12
-          nx, ny, nz = bn.x / len, bn.y / len, bn.z / len
-          d = -(nx * @pos[u].x + ny * @pos[u].y + nz * @pos[u].z)
-          q = Quadric.from_plane(nx, ny, nz, d, BOUNDARY_WEIGHT)
-          @quadrics[u] = @quadrics[u] + q
-          @quadrics[v] = @quadrics[v] + q
+      private def record_pos_edge(u : Int32, v : Int32, t_idx : Int32,
+                                  counts : Hash(Tuple(Int32, Int32), Int32),
+                                  tri_map : Hash(Tuple(Int32, Int32), Int32)) : Nil
+        pa, pb = @pos_id[u], @pos_id[v]
+        return if pa == pb
+        key = pa < pb ? {pa, pb} : {pb, pa}
+        counts[key] = (counts[key]? || 0) + 1
+        tri_map[key] = t_idx
+      end
+
+      private def classify_boundaries_and_seams(edge_counts : Hash(Tuple(Int32, Int32), Int32),
+                                                edge_tri : Hash(Tuple(Int32, Int32), Int32),
+                                                pos_edge_counts : Hash(Tuple(Int32, Int32), Int32),
+                                                pos_edge_tri : Hash(Tuple(Int32, Int32), Int32)) : Nil
+        boundary_degree = mark_open_boundaries(pos_edge_counts, pos_edge_tri)
+        seam_degree = @preserve_seams ? mark_attribute_seams(edge_counts, edge_tri, pos_edge_counts) : Array(Int32).new(@pos_verts.size, 0)
+        lock_junctions(boundary_degree, seam_degree)
+      end
+
+      private def mark_open_boundaries(pos_edge_counts : Hash(Tuple(Int32, Int32), Int32),
+                                       pos_edge_tri : Hash(Tuple(Int32, Int32), Int32)) : Array(Int32)
+        degree = Array(Int32).new(@pos_verts.size, 0)
+        pos_edge_counts.each do |(pa, pb), pcount|
+          next unless pcount == 1
+          @pos_boundary[pa] = true
+          @pos_boundary[pb] = true
+          degree[pa] += 1
+          degree[pb] += 1
+          add_edge_penalty(pa, pb, pos_edge_tri[{pa, pb}], BOUNDARY_WEIGHT)
+        end
+        degree
+      end
+
+      private def mark_attribute_seams(edge_counts : Hash(Tuple(Int32, Int32), Int32),
+                                       edge_tri : Hash(Tuple(Int32, Int32), Int32),
+                                       pos_edge_counts : Hash(Tuple(Int32, Int32), Int32)) : Array(Int32)
+        degree = Array(Int32).new(@pos_verts.size, 0)
+        seam_pos_edges = Set(Tuple(Int32, Int32)).new
+        edge_counts.each do |(u, v), vcount|
+          pa, pb = @pos_id[u], @pos_id[v]
+          next if pa == pb
+          pkey = pa < pb ? {pa, pb} : {pb, pa}
+          next if pos_edge_counts[pkey] == 1
+          next unless vcount == 1 || tangent_handedness_mismatch?(u, v)
+          @pos_seam[pa] = true
+          @pos_seam[pb] = true
+          if seam_pos_edges.add?(pkey)
+            degree[pa] += 1
+            degree[pb] += 1
+            add_edge_penalty(pa, pb, edge_tri[{u, v}], SEAM_WEIGHT)
+          end
+        end
+        degree
+      end
+
+      private def lock_junctions(boundary_degree : Array(Int32), seam_degree : Array(Int32)) : Nil
+        @pos_verts.size.times do |pid|
+          bdeg = boundary_degree[pid]
+          sdeg = seam_degree[pid]
+          @pos_locked[pid] = true if bdeg > 2 || sdeg > 2 || (bdeg > 0 && sdeg > 0)
         end
       end
 
+      private def add_edge_penalty(pa : Int32, pb : Int32, t_idx : Int32, weight : Float64) : Nil
+        p0, p1, p2 = @pos[@tri_a[t_idx]], @pos[@tri_b[t_idx]], @pos[@tri_c[t_idx]]
+        tri_n = (p1 - p0).cross(p2 - p0)
+        va = @pos_verts[pa].first
+        vb = @pos_verts[pb].first
+        edge = @pos[vb] - @pos[va]
+        bn = edge.cross(tri_n)
+        len = ::Math.sqrt(bn.dot(bn).to_f64)
+        return if len <= 1e-12
+        nx, ny, nz = bn.x / len, bn.y / len, bn.z / len
+        d = -(nx * @pos[va].x + ny * @pos[va].y + nz * @pos[va].z)
+        q = Quadric.from_plane(nx, ny, nz, d, weight)
+        @pos_quadrics[pa] = @pos_quadrics[pa] + q
+        @pos_quadrics[pb] = @pos_quadrics[pb] + q
+        @pos_verts[pa].each { |v| @quadrics[v] = @quadrics[v] + q }
+        @pos_verts[pb].each { |v| @quadrics[v] = @quadrics[v] + q }
+      end
+
+      private def tangent_handedness_mismatch?(u : Int32, v : Int32) : Bool
+        tan = @tangent || return false
+        (tan[u * 4 + 3] * tan[v * 4 + 3]) < 0_f32
+      end
+
+      private def constrained_pos?(pid : Int32) : Bool
+        @pos_boundary[pid] || (@preserve_seams && @pos_seam[pid])
+      end
+
       private def push_edge(u : Int32, v : Int32) : Nil
-        return if u == v || !@alive[u] || !@alive[v]
-        v0, v1 = u < v ? {u, v} : {v, u}
-        q = @quadrics[v0] + @quadrics[v1]
-        pos, cost, blend = q.optimal_point(@pos[v0], @pos[v1])
-        @heap.push(Candidate.new(cost, v0, v1, @rev[v0], @rev[v1], pos, blend))
+        return unless collapsible_edge?(u, v)
+        pa, pb = @pos_id[u], @pos_id[v]
+        c0 = constrained_pos?(pa)
+        c1 = constrained_pos?(pb)
+        if !c0 && !c1
+          push_interior_edge(u, v)
+        elsif c0 && !c1
+          push_pinned_edge(u, v, pa, pb)
+        elsif !c0 && c1
+          push_pinned_edge(v, u, pb, pa)
+        else
+          push_both_constrained_edge(u, v, pa, pb)
+        end
+      end
+
+      private def collapsible_edge?(u : Int32, v : Int32) : Bool
+        return false if u == v || !@alive[u] || !@alive[v]
+        return false if @pos_id[u] == @pos_id[v]
+        !(@preserve_seams && tangent_handedness_mismatch?(u, v))
+      end
+
+      private def push_interior_edge(u : Int32, v : Int32) : Nil
+        dst, src = u < v ? {u, v} : {v, u}
+        q = @pos_quadrics[@pos_id[dst]] + @pos_quadrics[@pos_id[src]]
+        pos, cost, blend = q.optimal_point(@pos[dst], @pos[src])
+        @heap.push(Candidate.new(cost, dst, src, @rev[dst], @rev[src], pos, blend, synced: false))
+      end
+
+      private def push_pinned_edge(dst : Int32, src : Int32, dst_pid : Int32, src_pid : Int32) : Nil
+        pos = @pos[dst]
+        q = @pos_quadrics[dst_pid] + @pos_quadrics[src_pid]
+        cost = q.evaluate(pos.x.to_f64, pos.y.to_f64, pos.z.to_f64)
+        @heap.push(Candidate.new(cost, dst, src, @rev[dst], @rev[src], pos, 0_f32, synced: false))
+      end
+
+      private def push_both_constrained_edge(u : Int32, v : Int32, pa : Int32, pb : Int32) : Nil
+        return if @lock_boundaries && (@pos_boundary[pa] || @pos_boundary[pb])
+        return if @pos_boundary[pa] != @pos_boundary[pb]
+        push_constrained_edge(u, v, pa, pb)
+      end
+
+      private def push_constrained_edge(u : Int32, v : Int32, pa : Int32, pb : Int32) : Nil
+        locked_a = @pos_locked[pa]
+        locked_b = @pos_locked[pb]
+        return if locked_a && locked_b
+
+        if locked_a
+          dst, src = u, v
+          return unless build_twin_pairs(@pos_id[dst], @pos_id[src], allow_extra_dst: true)
+          pos = @pos[dst]
+          q = @pos_quadrics[pa] + @pos_quadrics[pb]
+          cost = q.evaluate(pos.x.to_f64, pos.y.to_f64, pos.z.to_f64)
+          @heap.push(Candidate.new(cost, dst, src, @rev[dst], @rev[src], pos, 0_f32, synced: true))
+        elsif locked_b
+          dst, src = v, u
+          return unless build_twin_pairs(@pos_id[dst], @pos_id[src], allow_extra_dst: true)
+          pos = @pos[dst]
+          q = @pos_quadrics[pa] + @pos_quadrics[pb]
+          cost = q.evaluate(pos.x.to_f64, pos.y.to_f64, pos.z.to_f64)
+          @heap.push(Candidate.new(cost, dst, src, @rev[dst], @rev[src], pos, 0_f32, synced: true))
+        else
+          dst, src = u < v ? {u, v} : {v, u}
+          return unless build_twin_pairs(@pos_id[dst], @pos_id[src], allow_extra_dst: false)
+          q = @pos_quadrics[@pos_id[dst]] + @pos_quadrics[@pos_id[src]]
+          pos, cost, blend = q.optimal_point(@pos[dst], @pos[src])
+          @heap.push(Candidate.new(cost, dst, src, @rev[dst], @rev[src], pos, blend, synced: true))
+        end
+      end
+
+      # Pairs every alive vertex at `src_pid` with its unique adjacent vertex at `dst_pid`
+      # so a seam/boundary edge collapses synchronously across all UV chart sides.
+      private def build_twin_pairs(dst_pid : Int32, src_pid : Int32, *, allow_extra_dst : Bool) : Array(Tuple(Int32, Int32))?
+        dst_alive = @pos_verts[dst_pid].select { |vert| @alive[vert] }
+        src_alive = @pos_verts[src_pid].select { |vert| @alive[vert] }
+        return unless twin_counts_valid?(dst_alive.size, src_alive.size, allow_extra_dst)
+
+        pairs = Array(Tuple(Int32, Int32)).new(src_alive.size)
+        used_dst = Set(Int32).new
+        src_alive.each do |src_vert|
+          match = find_unique_adjacent(src_vert, dst_alive)
+          return if match < 0 || !used_dst.add?(match)
+          pairs << {match, src_vert}
+        end
+        pairs
+      end
+
+      private def twin_counts_valid?(dst_count : Int32, src_count : Int32, allow_extra_dst : Bool) : Bool
+        return false if src_count == 0 || dst_count == 0
+        allow_extra_dst ? dst_count >= src_count : dst_count == src_count
+      end
+
+      private def find_unique_adjacent(src_vert : Int32, dst_alive : Array(Int32)) : Int32
+        match = -1
+        dst_alive.each do |dst_vert|
+          next unless vertices_adjacent?(dst_vert, src_vert)
+          return -1 if match >= 0
+          return -1 if @preserve_seams && tangent_handedness_mismatch?(dst_vert, src_vert)
+          match = dst_vert
+        end
+        match
+      end
+
+      private def vertices_adjacent?(u : Int32, v : Int32) : Bool
+        @v_tris[v].any? do |t_idx|
+          @tri_alive[t_idx] && (@tri_a[t_idx] == u || @tri_b[t_idx] == u || @tri_c[t_idx] == u)
+        end
       end
 
       private def valid_candidate?(cand : Candidate) : Bool
-        @alive[cand.v0] && @alive[cand.v1] &&
-          @rev[cand.v0] == cand.rev0 && @rev[cand.v1] == cand.rev1
+        @alive[cand.dst] && @alive[cand.src] &&
+          @rev[cand.dst] == cand.rev_dst && @rev[cand.src] == cand.rev_src &&
+          @pos_id[cand.dst] != @pos_id[cand.src]
       end
 
       private def flips_normal?(v0 : Int32, v1 : Int32, new_pos : Garnet::Math::Vec3) : Bool
@@ -345,22 +600,70 @@ module Garnet::Graphics
         false
       end
 
-      private def apply_collapse(cand : Candidate) : Nil
-        v0, v1 = cand.v0, cand.v1
-        @max_cost = cand.cost if cand.cost > @max_cost
-        d0 = (@pos[v0] - cand.pos).length.to_f64
-        d1 = (@pos[v1] - cand.pos).length.to_f64
+      private def apply_single_collapse(cand : Candidate) : Nil
+        dst, src = cand.dst, cand.src
+        dst_pid, src_pid = @pos_id[dst], @pos_id[src]
+        record_collapse_error(cand.cost, @pos[dst], @pos[src], cand.pos)
+
+        @pos[dst] = cand.pos
+        blend_attributes(dst, src, cand.blend) if cand.blend > 0_f32
+        @quadrics[dst] = @quadrics[dst] + @quadrics[src]
+        @pos_quadrics[dst_pid] = @pos_quadrics[dst_pid] + @pos_quadrics[src_pid]
+        @alive[src] = false
+        @rev[dst] += 1
+
+        redirect_triangles(dst, src)
+        neighbors = compact_vertex_triangles(dst)
+        neighbors.each { |neighbor| push_edge(dst, neighbor) }
+      end
+
+      private def apply_synced_collapse(cand : Candidate) : Nil
+        dst_pid = @pos_id[cand.dst]
+        src_pid = @pos_id[cand.src]
+        return if @pos_locked[dst_pid] && @pos_locked[src_pid]
+        allow_extra_dst = @pos_locked[dst_pid]
+        pairs = build_twin_pairs(dst_pid, src_pid, allow_extra_dst: allow_extra_dst)
+        return unless pairs
+
+        # Check normal flip across every UV chart side before modifying anything
+        pairs.each do |(dv, sv)|
+          return if flips_normal?(dv, sv, cand.pos)
+        end
+
+        record_collapse_error(cand.cost, @pos[cand.dst], @pos[cand.src], cand.pos)
+        @pos_quadrics[dst_pid] = @pos_quadrics[dst_pid] + @pos_quadrics[src_pid]
+        @pos_boundary[dst_pid] = @pos_boundary[dst_pid] || @pos_boundary[src_pid]
+        @pos_seam[dst_pid] = @pos_seam[dst_pid] || @pos_seam[src_pid]
+        @pos_locked[dst_pid] = @pos_locked[dst_pid] || @pos_locked[src_pid]
+
+        all_neighbors = [] of Tuple(Int32, Int32)
+        pairs.each do |(dv, sv)|
+          @pos[dv] = cand.pos
+          blend_attributes(dv, sv, cand.blend) if cand.blend > 0_f32
+          @quadrics[dv] = @quadrics[dv] + @quadrics[sv]
+          @alive[sv] = false
+          @rev[dv] += 1
+          redirect_triangles(dv, sv)
+          neighbors = compact_vertex_triangles(dv)
+          neighbors.each { |neighbor| all_neighbors << {dv, neighbor} }
+        end
+
+        # Keep any extra vertices at a locked corner strictly synced at `cand.pos`
+        @pos_verts[dst_pid].each do |v|
+          next unless @alive[v]
+          @pos[v] = cand.pos
+        end
+
+        all_neighbors.each { |(dv, nb)| push_edge(dv, nb) }
+      end
+
+      private def record_collapse_error(cost : Float64, p0 : Garnet::Math::Vec3, p1 : Garnet::Math::Vec3,
+                                        new_pos : Garnet::Math::Vec3) : Nil
+        @max_cost = cost if cost > @max_cost
+        d0 = (p0 - new_pos).length.to_f64
+        d1 = (p1 - new_pos).length.to_f64
         dist = d0 > d1 ? d0 : d1
         @max_collapse_dist = dist if dist > @max_collapse_dist
-        @pos[v0] = cand.pos
-        blend_attributes(v0, v1, cand.blend)
-        @quadrics[v0] = @quadrics[v0] + @quadrics[v1]
-        @alive[v1] = false
-        @rev[v0] += 1
-
-        redirect_triangles(v0, v1)
-        neighbors = compact_vertex_triangles(v0)
-        neighbors.each { |neighbor| push_edge(v0, neighbor) }
       end
 
       private def redirect_triangles(v0 : Int32, v1 : Int32) : Nil
@@ -418,8 +721,10 @@ module Garnet::Graphics
           normalize_vec3(norm_arr, v0 * 3)
         end
         if tan_arr = @tangent
+          w = t < 0.5_f32 ? tan_arr[v0 * 4 + 3] : tan_arr[v1 * 4 + 3]
           lerp_slice(tan_arr, v0 * 4, v1 * 4, 3, inv, t)
-          normalize_vec3(tan_arr, v0 * 4)
+          orthogonalize_tangent(tan_arr, v0 * 4, @norm, v0 * 3)
+          tan_arr[v0 * 4 + 3] = w < 0_f32 ? -1_f32 : 1_f32
         end
       end
 
@@ -437,6 +742,42 @@ module Garnet::Graphics
           arr[base + 1] = ny * inv
           arr[base + 2] = nz * inv
         end
+      end
+
+      # Gram-Schmidt re-orthogonalizes tangent XYZ against normal N (when present)
+      # and normalizes it, falling back to an arbitrary unit tangent perpendicular to N.
+      private def orthogonalize_tangent(tan_arr : Array(Float32), tbase : Int32,
+                                        norm_arr : Array(Float32)?, nbase : Int32) : Nil
+        tx, ty, tz = tan_arr[tbase], tan_arr[tbase + 1], tan_arr[tbase + 2]
+        if n_arr = norm_arr
+          nx, ny, nz = n_arr[nbase], n_arr[nbase + 1], n_arr[nbase + 2]
+          dot = tx * nx + ty * ny + tz * nz
+          tx -= nx * dot
+          ty -= ny * dot
+          tz -= nz * dot
+          len = ::Math.sqrt((tx * tx + ty * ty + tz * tz).to_f64).to_f32
+          if len > 1e-6_f32
+            inv = 1_f32 / len
+            tan_arr[tbase] = tx * inv
+            tan_arr[tbase + 1] = ty * inv
+            tan_arr[tbase + 2] = tz * inv
+            return
+          end
+          # Degenerate tangent parallel to normal: synthesize an orthonormal basis vector
+          ax, ay, az = nx.abs < 0.9_f32 ? {1_f32, 0_f32, 0_f32} : {0_f32, 1_f32, 0_f32}
+          cx = ay * nz - az * ny
+          cy = az * nx - ax * nz
+          cz = ax * ny - ay * nx
+          clen = ::Math.sqrt((cx * cx + cy * cy + cz * cz).to_f64).to_f32
+          if clen > 1e-6_f32
+            inv = 1_f32 / clen
+            tan_arr[tbase] = cx * inv
+            tan_arr[tbase + 1] = cy * inv
+            tan_arr[tbase + 2] = cz * inv
+            return
+          end
+        end
+        normalize_vec3(tan_arr, tbase)
       end
 
       private def emit_vertex(v_idx : Int32, out_pos : Array(Float32), out_uv : Array(Float32)?,
@@ -464,27 +805,58 @@ module Garnet::Graphics
 
     # Generates a simplified `Mesh3D` targeting `target_triangles` (clamped to >= 1)
     # via Garland–Heckbert Quadric Error Metric (QEM) iterative edge collapse.
-    def self.simplify(mesh : Mesh3D, target_triangles : Int32) : SimplifiedMesh
+    #
+    # Preserves UV chart seams (synchronized twin-edge collapse + pinned interior-to-seam
+    # half-edge collapse), open geometric boundaries, normals, and Gram-Schmidt
+    # re-orthogonalized tangents by default.
+    def self.simplify(mesh : Mesh3D, target_triangles : Int32, *,
+                      preserve_seams : Bool = true,
+                      lock_boundaries : Bool = false,
+                      max_error : Float32 = Float32::INFINITY) : SimplifiedMesh
       orig_tris = mesh.indices.size // 3
       raise ArgumentError.new("target_triangles must be positive") unless target_triangles > 0
       return SimplifiedMesh.new(mesh, 0_f32, 1_f32) if target_triangles >= orig_tris
 
-      ctx = QemContext.new(mesh)
-      ctx.decimate(target_triangles)
+      options = SimplifyOptions.new(preserve_seams: preserve_seams, lock_boundaries: lock_boundaries, max_error: max_error)
+      ctx = QemContext.new(mesh, options)
+      ctx.decimate(target_triangles, max_error)
       result = ctx.build_mesh(mesh)
-      qem_err = ::Math.sqrt(ctx.max_cost)
-      edge_err = ctx.max_collapse_dist * 0.1
-      err = (qem_err > edge_err ? qem_err : edge_err).to_f32
       ratio = (result.indices.size // 3).to_f32 / orig_tris.to_f32
-      SimplifiedMesh.new(result, err, ratio)
+      SimplifiedMesh.new(result, ctx.current_error, ratio)
     end
 
     # Generates a full LOD chain at the given triangle ratios (e.g. `[1.0, 0.5, 0.25]`).
-    def self.build_lod_chain(mesh : Mesh3D, ratios : Indexable(Float32) = [1_f32, 0.5_f32, 0.25_f32]) : Array(SimplifiedMesh)
+    #
+    # When *ratios* are non-increasing, decimates progressively in a single QEM pass
+    # for faster build times and monotonic LOD error progression.
+    def self.build_lod_chain(mesh : Mesh3D, ratios : Indexable(Float32) = [1_f32, 0.5_f32, 0.25_f32], *,
+                             preserve_seams : Bool = true,
+                             lock_boundaries : Bool = false,
+                             max_error : Float32 = Float32::INFINITY) : Array(SimplifiedMesh)
       orig_tris = mesh.indices.size // 3
-      ratios.map do |ratio|
-        target = {(orig_tris * ratio).round.to_i, 1}.max
-        simplify(mesh, target)
+      return [] of SimplifiedMesh if ratios.empty?
+
+      non_increasing = (1...ratios.size).all? { |i| ratios[i] <= ratios[i - 1] }
+      if non_increasing
+        options = SimplifyOptions.new(preserve_seams: preserve_seams, lock_boundaries: lock_boundaries, max_error: max_error)
+        ctx : QemContext? = nil
+        ratios.map do |ratio|
+          target = {(orig_tris * ratio).round.to_i, 1}.max
+          if target >= orig_tris && ctx.nil?
+            SimplifiedMesh.new(mesh, 0_f32, 1_f32)
+          else
+            context = ctx ||= QemContext.new(mesh, options)
+            context.decimate(target, max_error)
+            result = context.build_mesh(mesh)
+            actual_ratio = (result.indices.size // 3).to_f32 / orig_tris.to_f32
+            SimplifiedMesh.new(result, context.current_error, actual_ratio)
+          end
+        end
+      else
+        ratios.map do |ratio|
+          target = {(orig_tris * ratio).round.to_i, 1}.max
+          simplify(mesh, target, preserve_seams: preserve_seams, lock_boundaries: lock_boundaries, max_error: max_error)
+        end
       end
     end
   end
