@@ -35,7 +35,13 @@ module Garnet::Graphics
     @revision = 0_u64
     @entries = {} of Key => Entry
 
-    def initialize(@limit = 128_i64*1024*1024)
+    DEFAULT_LIMIT = {% if flag?(:ios) || flag?(:android) || flag?(:wasm32) %}
+                      256_i64 * 1024 * 1024
+                    {% else %}
+                      1024_i64 * 1024 * 1024
+                    {% end %}
+
+    def initialize(@limit = DEFAULT_LIMIT)
       raise ArgumentError.new("Invalid resident cache budget") if limit < 0
     end
 
