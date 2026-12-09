@@ -40,8 +40,9 @@ float4 stylizedLitFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Tar
     float3 B = float3(0.0, 0.0, 1.0);
     float normalFlag = draw.mapFlags.y;
     bool hasNormal = abs(normalFlag) > 0.5;
+    bool hasOcclusion = abs(draw.mapFlags.z) > 0.5;
     float nScale = draw.physical.x > 0.5 ? draw.physical.w : 1.0;
-    float pomScale = draw.physical.x > 0.5 ? clamp(draw.emission.w, 0.0, 2.0) : 0.7;
+    float pomScale = (!hasOcclusion && draw.physical.x > 0.5) ? clamp(draw.emission.w, 0.0, 2.0) : (hasOcclusion ? 0.0 : 0.7);
 
     if (hasNormal) {
         // Christian Schuler's scale-invariant cotangent frame.
@@ -98,8 +99,25 @@ float4 stylizedLitFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Tar
         albedo *= 1.0 + (macro * 0.65 + fine * 0.35) * parameters.worldVariation * 1.4;
     }
 
-    // Optional wet shoreline darkening near the water level.
+    // Physical PBR maps (ORM metallic/roughness, baked occlusion, emissive).
+    float metallic = draw.physical.x > 0.5 ? draw.physical.y : 0.0;
     float rough = draw.physical.x > 0.5 ? draw.physical.z : 0.72;
+    if (abs(draw.mapFlags.x) > 0.5) {
+        float3 mr = metallicRoughnessMap.SampleGrad(orientedUV(uv, draw.mapFlags.x), duv1, duv2).rgb;
+        rough = clamp(rough * mr.g, 0.08, 1.0);
+        metallic = clamp(metallic * mr.b, 0.0, 1.0);
+    }
+    float ambientOcclusion = heightAO;
+    if (hasOcclusion) {
+        float occ = occlusionMap.SampleGrad(orientedUV(uv, draw.mapFlags.z), duv1, duv2).r;
+        ambientOcclusion *= lerp(1.0, occ, clamp(draw.emission.w, 0.0, 1.0));
+    }
+    float3 mappedEmission = draw.emission.rgb;
+    if (abs(draw.mapFlags.w) > 0.5) {
+        mappedEmission *= emissiveMap.SampleGrad(orientedUV(uv, draw.mapFlags.w), duv1, duv2).rgb;
+    }
+
+    // Optional wet shoreline darkening near the water level.
     if (parameters.wetLine) {
         float aboveWater = worldPosition.y - parameters.waterY;
         float wet = 1.0 - smoothstep(-0.08, 0.36, aboveWater);
@@ -115,10 +133,15 @@ float4 stylizedLitFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Tar
     float3 amb = garnetIndirect(input);
     float3 skyFill = amb * float3(0.82, 0.96, 1.18);
     float3 groundBounce = amb * float3(1.02, 0.90, 0.74) * 0.75;
-    float3 hemiAmb = lerp(groundBounce, skyFill, N.y * 0.5 + 0.5) * heightAO;
+    float3 hemiAmb = lerp(groundBounce, skyFill, N.y * 0.5 + 0.5) * ambientOcclusion;
 
     float3 direct = float3(0.0);
     float3 specTotal = float3(0.0);
+    float3 specTint = lerp(float3(1.0), albedo, metallic);
+    if (draw.environment[21].z > 0.0) {
+        specTotal += ambientOcclusion * specularEnvironment(specularImage, N, V, albedo,
+            metallic, rough, draw.environment[21].z, draw.environment[21].w);
+    }
     float mainSunMask = 0.0;
     int count = garnetLightCount();
     bool shadowed = false;
@@ -143,16 +166,17 @@ float4 stylizedLitFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Tar
         }
         float ndl = max(dot(N, L), 0.0);
         float wrap = isFoliageCard ? max((dot(N, L) + 0.45) / 1.45, 0.0) : max((dot(N, L) + 0.10) / 1.10, 0.0);
-        direct += rad * (isFoliageCard ? wrap : (ndl * 0.88 + wrap * 0.12)) * vis * microShadow;
+        direct += rad * (isFoliageCard ? wrap : (ndl * 0.88 + wrap * 0.12)) * vis * microShadow * lerp(1.0, ambientOcclusion, 0.45);
         float3 H = normalize(L + V);
         float specPow = lerp(64.0, 10.0, rough);
         float spec = pow(max(dot(N, H), 0.0), specPow) * (1.0 - rough * 0.82) * parameters.specularStrength;
-        specTotal += rad * spec * vis * microShadow * step(0.001, ndl);
+        specTotal += rad * specTint * spec * vis * microShadow * step(0.001, ndl);
     }
 
     // Cool atmospheric chroma shift inside shadows for painterly warmth-vs-cool contrast.
-    float3 shadedAlbedo = lerp(albedo * float3(0.78, 0.90, 1.14), albedo, smoothstep(0.0, 0.55, mainSunMask));
-    float3 lit = shadedAlbedo * (hemiAmb + direct) + specTotal + draw.emission.rgb;
+    float3 diffuseBase = albedo * (1.0 - metallic);
+    float3 shadedAlbedo = lerp(diffuseBase * float3(0.78, 0.90, 1.14), diffuseBase, smoothstep(0.0, 0.55, mainSunMask));
+    float3 lit = shadedAlbedo * (hemiAmb + direct) + specTotal + mappedEmission;
     lit = garnetFog(lit, worldPosition);
     return float4(lit * alpha, alpha);
 }
