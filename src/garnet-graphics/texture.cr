@@ -198,9 +198,7 @@ module Garnet::Graphics
     # chain adds about a third to the texture's GPU memory.
     def initialize(image : Image, *, mipmaps : Bool = false)
       info = ImageInfo.new(image.width, image.height, image.row_stride, image.color_space, image.alpha_mode)
-      values = image.pixels.to_a
-      bytes = Bytes.new(values.size) { |i| values[i] }
-      @resource = TextureResource.new(info, Content::MemorySource.new(bytes), RGBA8Decoder.new(info), mipmaps: mipmaps)
+      @resource = TextureResource.new(info, Content::MemorySource.new(image.bytes), RGBA8Decoder.new(info), mipmaps: mipmaps)
     end
 
     # Wraps precomputed texel levels (`TextureData`, e.g. `RGBA16F` or compressed)
