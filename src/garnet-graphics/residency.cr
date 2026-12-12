@@ -38,7 +38,7 @@ module Garnet::Graphics
     DEFAULT_LIMIT = {% if flag?(:ios) || flag?(:android) || flag?(:wasm32) %}
                       256_i64 * 1024 * 1024
                     {% else %}
-                      1024_i64 * 1024 * 1024
+                      2048_i64 * 1024 * 1024
                     {% end %}
 
     def initialize(@limit = DEFAULT_LIMIT)

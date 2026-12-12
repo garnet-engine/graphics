@@ -263,7 +263,7 @@ Custom renderer implementations of `DrawingRenderer` provide private
 the mutable destination hook is internal and must not publish reused targets.
 
 Uploaded source textures and scalar streams also use a nominal byte budget:
-`resident_cache_budget` defaults to 128 MiB. Least recently used entries are
+`resident_cache_budget` defaults to 2 GiB on desktop (256 MiB on mobile/web). Least recently used entries are
 evicted at outer render boundaries and during collection; the setter trims
 immediately outside rendering. `cached_resource_bytes` reports cache ownership
 and `cache_evictions` counts budget evictions. Budget changes inside rendering
