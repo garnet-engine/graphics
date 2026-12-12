@@ -818,6 +818,9 @@ module Garnet::Graphics
     private def maintain_render_storage : Nil
     end
 
+    private def release_ephemeral_mesh(mesh : Mesh) : Nil
+    end
+
     private def render_scope(&)
       outermost = @__render_storage_depth == 0 && @__profile_frame_depth == 0
       profiler = frame_profiler
@@ -1065,6 +1068,8 @@ module Garnet::Graphics
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       draws = acquire_draw_list
+      ephemeral = (@__ephemeral_batch_meshes ||= [] of Mesh)
+      ephemeral_mark = ephemeral.size
       profiler = @__frame_profiler
       recording = !profiler.nil? && profiler.recording?
       pass_started = recording ? Time.instant : nil
@@ -1075,7 +1080,7 @@ module Garnet::Graphics
         if scratch && (passthrough = passthrough_surface_texture(draws, target))
           output = passthrough
         else
-          batched = DrawBatcher2D.batch(draws)
+          batched = DrawBatcher2D.batch(draws, ephemeral)
           if recording
             pass_name = @__pass_hint || "2d"
             draw_count, instances, triangles = FrameProfiler.stats_for_2d(batched)
@@ -1092,6 +1097,9 @@ module Garnet::Graphics
         end
         output
       ensure
+        while ephemeral.size > ephemeral_mark
+          release_ephemeral_mesh(ephemeral.pop)
+        end
         if recording && !pass_alloc_popped
           profiler.not_nil!.pop_pass_alloc(pass_alloc_start)
         end
@@ -1119,11 +1127,19 @@ module Garnet::Graphics
     end
 
     private def collapse_segment(draws : Array(Draw), target : RenderTarget, mark : Int32)
-      batched = DrawBatcher2D.batch(draws)
-      result = render_transient(batched, target)
-      transient_targets.release_since(mark, keep: result)
-      draws.clear
-      draws << surface_draw(result)
+      ephemeral = (@__ephemeral_batch_meshes ||= [] of Mesh)
+      ephemeral_mark = ephemeral.size
+      begin
+        batched = DrawBatcher2D.batch(draws, ephemeral)
+        result = render_transient(batched, target)
+        transient_targets.release_since(mark, keep: result)
+        draws.clear
+        draws << surface_draw(result)
+      ensure
+        while ephemeral.size > ephemeral_mark
+          release_ephemeral_mesh(ephemeral.pop)
+        end
+      end
     end
 
     private def displacement_uv(vector : DisplacementVector, drawing_units : Bool, projection : Garnet::Math::Mat4, target : RenderTarget, pixel_scale : Float32) : DisplacementVector
