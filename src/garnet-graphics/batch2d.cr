@@ -101,8 +101,10 @@ module Garnet::Graphics
     private def self.append_draw(draw : Draw, positions : Array(Float32), uvs : Array(Float32),
                                  indices : Array(UInt32), base_vertex : UInt32) : Nil
       mesh = draw.mesh
-      src_pos = mesh.positions
-      src_uv = mesh.uvs
+      # Bulk-read position/UV streams once: indexing `Stream(T)#[]` re-reads from
+      # byte 0 on every access ($O(N^2)$ per mesh).
+      src_pos = mesh.positions.to_a
+      src_uv = mesh.uvs.to_a
       region = draw.material.region
       matrix = draw.transform
 
@@ -110,14 +112,14 @@ module Garnet::Graphics
       vertex = 0
       while vertex < vertex_count
         offset = vertex * 2
-        px, py = matrix.transform(src_pos[offset], src_pos[offset + 1])
+        px, py = matrix.transform(src_pos.unsafe_fetch(offset), src_pos.unsafe_fetch(offset + 1))
         positions << px << py
-        u, v = region.uv(src_uv[offset], src_uv[offset + 1])
+        u, v = region.uv(src_uv.unsafe_fetch(offset), src_uv.unsafe_fetch(offset + 1))
         uvs << u << v
         vertex += 1
       end
 
-      mesh.indices.each { |index| indices << (base_vertex + index) }
+      mesh.indices.to_a.each { |index| indices << (base_vertex + index) }
     end
   end
 end

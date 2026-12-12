@@ -66,9 +66,12 @@ module Garnet::Graphics
     def to_a : Array(T)
       if IO::ByteFormat::SystemEndian == IO::ByteFormat::LittleEndian
         return Array(T).build(size) do |data|
-          source.open do |io|
-            io.read_fully(data.to_slice(size).to_unsafe_bytes)
-            raise IO::Error.new("Excess scalar stream content") unless io.read_byte.nil?
+          dest = data.to_slice(size).to_unsafe_bytes
+          unless (mem = source.as?(Content::MemorySource)) && mem.copy_into(dest)
+            source.open do |io|
+              io.read_fully(dest)
+              raise IO::Error.new("Excess scalar stream content") unless io.read_byte.nil?
+            end
           end
           size
         end
