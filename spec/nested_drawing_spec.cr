@@ -110,3 +110,32 @@ it "preserves intersected drawing scissors in flatten_simple_2d?" do
   draws.size.should eq(1)
   draws.first.drawing_scissor.should eq(Garnet::Graphics::DrawingScissor.new(20, 50, 90, 130))
 end
+
+it "keeps outer draws unclipped and clips nested LayerOp inside RectangleClipOp" do
+  renderer = ScissorDrawingRenderer.new
+  quad = Garnet::Graphics::Drawing.record do |canvas|
+    canvas.draw_mesh(Garnet::Graphics::Drawing.quad, Garnet::Graphics::Material.new(Garnet::Graphics::TextureRegion.new(Garnet::Graphics::Drawing.white)))
+  end
+  # A top bar emitted before the scroll clip, plus a scroll clip containing both a
+  # regular draw and a masked LayerOp (e.g. a rounded-clip TextField inside a ScrollView).
+  masked_child = Garnet::Graphics::LayerOp.new(quad, 1_f32, quad)
+  clip_content = Garnet::Graphics::Drawing.adopt([
+    Garnet::Graphics::PictureOp.new(quad).as(Garnet::Graphics::DrawingOp),
+    masked_child.as(Garnet::Graphics::DrawingOp),
+  ])
+  scroll_clip = Garnet::Graphics::RectangleClipOp.new(
+    clip_content,
+    Garnet::Graphics::RectangleClip.new(100_f32, 100_f32),
+    Garnet::Math::Mat4.identity.translate(0_f32, 50_f32),
+  )
+  drawing = Garnet::Graphics::Drawing.adopt([
+    Garnet::Graphics::PictureOp.new(quad).as(Garnet::Graphics::DrawingOp),
+    scroll_clip.as(Garnet::Graphics::DrawingOp),
+  ])
+  renderer.render(drawing, Garnet::Graphics::RenderTarget.new(200, 200), samples: 1)
+  # The final submission must keep the outer top bar draw (unclipped) separate from
+  # the clipped subtree draw (scissored strictly to y=[50..150]).
+  renderer.recorded_draws.size.should eq(2)
+  renderer.recorded_draws[0].drawing_scissor.should be_nil
+  renderer.recorded_draws[1].drawing_scissor.should eq(Garnet::Graphics::DrawingScissor.new(0, 50, 100, 150))
+end

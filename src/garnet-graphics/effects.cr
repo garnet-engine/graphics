@@ -79,6 +79,122 @@ module Garnet::Graphics
     end
   end
 
+  # Uniform or progressive Gaussian backdrop/layer blur configuration.
+  #
+  # - Uniform: `BackdropBlur.new(sigma)` blurs the entire region uniformly with
+  #   standard deviation *sigma*.
+  # - Progressive: `BackdropBlur.progressive(sigma, x0, y0, x1, y1, ...)` ramps
+  #   blur radius smoothly from *start_strength* at `(x0, y0)` to *end_strength*
+  #   at `(x1, y1)` across *steps* (2..4) Gaussian pyramid bands with partition-of-unity
+  #   tent blending, producing a glass-like progressive blur without ghosting.
+  #   Set `normalized: true` to express `(x0, y0, x1, y1)` as fractions of the
+  #   target region's `(width, height)`.
+  struct BackdropBlur
+    getter sigma : Float32
+    getter space : BlurSpace
+    getter steps : Int32
+    getter x0 : Float32
+    getter y0 : Float32
+    getter x1 : Float32
+    getter y1 : Float32
+    getter start_strength : Float32
+    getter end_strength : Float32
+    getter? normalized : Bool
+
+    def initialize(
+      sigma : Number,
+      *,
+      @space : BlurSpace = BlurSpace::DrawingUnits,
+      @steps : Int32 = 1,
+      x0 : Number = 0_f32,
+      y0 : Number = 0_f32,
+      x1 : Number = 0_f32,
+      y1 : Number = 0_f32,
+      start_strength : Number = 1_f32,
+      end_strength : Number = 1_f32,
+      @normalized : Bool = false,
+    )
+      @sigma = sigma.to_f32
+      @x0 = x0.to_f32
+      @y0 = y0.to_f32
+      @x1 = x1.to_f32
+      @y1 = y1.to_f32
+      @start_strength = start_strength.to_f32
+      @end_strength = end_strength.to_f32
+      unless @sigma.finite? && 0_f32 <= @sigma <= 32_f32
+        raise ArgumentError.new("BackdropBlur sigma must be finite within 0..32")
+      end
+      unless 1 <= @steps <= 4
+        raise ArgumentError.new("BackdropBlur steps must be in 1..4")
+      end
+      unless {@x0, @y0, @x1, @y1}.all?(&.finite?)
+        raise ArgumentError.new("BackdropBlur axis coordinates must be finite")
+      end
+      unless {@start_strength, @end_strength}.all? { |s| s.finite? && 0_f32 <= s <= 1_f32 }
+        raise ArgumentError.new("BackdropBlur strengths must be finite within 0..1")
+      end
+    end
+
+    def self.progressive(
+      sigma : Number,
+      x0 : Number,
+      y0 : Number,
+      x1 : Number,
+      y1 : Number,
+      *,
+      start_strength : Number = 1_f32,
+      end_strength : Number = 0_f32,
+      steps : Int32 = 3,
+      space : BlurSpace = BlurSpace::DrawingUnits,
+      normalized : Bool = false,
+    ) : self
+      new(
+        sigma,
+        space: space,
+        steps: steps,
+        x0: x0,
+        y0: y0,
+        x1: x1,
+        y1: y1,
+        start_strength: start_strength,
+        end_strength: end_strength,
+        normalized: normalized,
+      )
+    end
+
+    def progressive? : Bool
+      (@x0 != @x1 || @y0 != @y1) && (@start_strength - @end_strength).abs > 0.0005_f32
+    end
+  end
+
+  # Blurs the already-rendered backdrop behind the local `[0..width, 0..height]`
+  # region (optionally shaped by *mesh* with normalized `0..1` UVs).
+  class BackdropBlurOp < DrawingOp
+    getter blur : BackdropBlur
+    getter width : Float32
+    getter height : Float32
+    getter mesh : Mesh?
+    getter transform : Garnet::Math::Mat4
+
+    def initialize(@blur, @width, @height, @mesh = nil, @transform = Garnet::Math::Mat4.identity)
+    end
+  end
+
+  # Renders *content* into a tightly cropped local sub-target, applies uniform
+  # or multi-band progressive Gaussian blur, and composites it onto the canvas
+  # (optionally shaped by *mesh* with normalized `0..1` UVs).
+  class ProgressiveBlurOp < DrawingOp
+    getter content : Drawing
+    getter blur : BackdropBlur
+    getter width : Float32
+    getter height : Float32
+    getter mesh : Mesh?
+    getter transform : Garnet::Math::Mat4
+
+    def initialize(@content, @blur, @width, @height, @mesh = nil, @transform = Garnet::Math::Mat4.identity)
+    end
+  end
+
   # Image effects applied in order to a drawing (`Recorder#effects`).
   #
   # By default the pass planner fuses each run of `ToneMap`, `ColorLUT` and
@@ -555,6 +671,26 @@ module Garnet::Graphics
     def effects(chain : EffectChain, &)
       content = group { yield }
       @operations << EffectsOp.new(content, chain)
+    end
+
+    # Blurs the already-recorded backdrop behind the local `[0..width, 0..height]`
+    # rectangle (or *mesh* with normalized `0..1` UVs matching that rectangle).
+    def backdrop_blur(blur : BackdropBlur, width : Number, height : Number, *, mesh : Mesh? = nil) : Nil
+      w = width.to_f32
+      h = height.to_f32
+      return unless w > 0_f32 && h > 0_f32
+      @operations << BackdropBlurOp.new(blur, w, h, mesh, @transform)
+    end
+
+    # Records a group and applies a uniform or multi-band progressive blur to
+    # only that group within `[0..width, 0..height]` (or *mesh* with normalized
+    # `0..1` UVs), leaving already-drawn surfaces underneath crisp and unaffected.
+    def progressive_blur(blur : BackdropBlur, width : Number, height : Number, *, mesh : Mesh? = nil, &) : Nil
+      w = width.to_f32
+      h = height.to_f32
+      content = group { yield }
+      return unless w > 0_f32 && h > 0_f32
+      @operations << ProgressiveBlurOp.new(content, blur, w, h, mesh, @transform)
     end
   end
 end

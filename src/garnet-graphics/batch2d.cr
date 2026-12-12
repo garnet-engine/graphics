@@ -89,7 +89,7 @@ module Garnet::Graphics
 
       mesh = Mesh.new(Stream(Float32).new(positions), Stream(Float32).new(uvs), Stream(UInt32).new(indices))
       material = Material.new(TextureRegion.new(first.material.region.texture), first.material.sampler, first.material.tint)
-      result = Draw.new(mesh, material, Garnet::Math::Mat4.identity, first.blend)
+      result = Draw.new(mesh, material, Garnet::Math::Mat4.identity, first.blend, transient: true)
       result.drawing_scissor = first.drawing_scissor
       result
     end
