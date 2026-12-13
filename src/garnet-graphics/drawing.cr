@@ -1052,6 +1052,7 @@ module Garnet::Graphics
     end
 
     @__draw_lists : Array(Array(Draw))?
+    @__backdrop_draw_stack : Array(Array(Draw))?
 
     private def acquire_draw_list : Array(Draw)
       list = (@__draw_lists ||= [] of Array(Draw)).pop? || [] of Draw
@@ -1178,49 +1179,39 @@ module Garnet::Graphics
       end
       return if scissor.empty?
 
-      # Process the subtree in its own segment so advanced compositing sees
-      # the same transparent backdrop as a masked layer and retains any
-      # offscreen inputs it needs until the parent pass consumes the draws.
-      start = draws.size
+      # Process the subtree in its own isolated draw list so any nested
+      # `LayerOp` / `BlendOp` / `EffectsOp` collapse only sees the clipped
+      # subtree (transparent backdrop) and never absorbs or unclips draws
+      # emitted before this `RectangleClipOp`.
+      local = acquire_draw_list
       local_mark = transient_targets.checkpoint
-      append_drawing(operation.content, target, projection, draws, pixel_scale, local_mark)
-      has_special_blend = false
-      i = start
-      while i < draws.size
-        unless draws[i].blend.source_over?
-          has_special_blend = true
-          break
-        end
-        i += 1
-      end
-      if has_special_blend
-        local = acquire_draw_list
-        begin
-          j = start
-          while j < draws.size
-            local << draws[j]
-            j += 1
+      backdrop_stack = (@__backdrop_draw_stack ||= [] of Array(Draw))
+      backdrop_stack << draws
+      begin
+        append_drawing(operation.content, target, projection, local, pixel_scale, local_mark)
+        has_special_blend = false
+        i = 0
+        while i < local.size
+          unless local[i].blend.source_over?
+            has_special_blend = true
+            break
           end
-          draws.truncate(0, start)
+          i += 1
+        end
+        if has_special_blend
           collapse_segment(local, target, local_mark)
-          local.each { |draw| draws << draw }
-        ensure
-          release_draw_list(local)
         end
-      end
-      write = start
-      read = start
-      while read < draws.size
-        draw = draws[read]
-        clip = draw.drawing_scissor.try(&.intersect(scissor)) || scissor
-        unless clip.empty?
-          draw.drawing_scissor = clip
-          draws[write] = draw
-          write += 1
+        local.each do |draw|
+          clip = draw.drawing_scissor.try(&.intersect(scissor)) || scissor
+          unless clip.empty?
+            draw.drawing_scissor = clip
+            draws << draw
+          end
         end
-        read += 1
+      ensure
+        backdrop_stack.pop
+        release_draw_list(local)
       end
-      draws.truncate(0, write) if write < draws.size
     end
 
     # Each operation kind with temporaries of its own is appended out of line:
@@ -1248,6 +1239,10 @@ module Garnet::Graphics
           append_displacement(operation, target, projection, draws, pixel_scale, mark)
         when EffectsOp
           append_effects(operation, target, projection, draws, pixel_scale, mark)
+        when BackdropBlurOp
+          append_backdrop_blur(operation, target, projection, draws, pixel_scale, mark)
+        when ProgressiveBlurOp
+          append_progressive_blur(operation, target, projection, draws, pixel_scale, mark)
         when LayerOp
           append_layer(operation, target, projection, draws, pixel_scale, mark)
         else
@@ -1560,17 +1555,289 @@ module Garnet::Graphics
       end
     end
 
+    private record BlurSubregion,
+      fx0 : Float32, fy0 : Float32, fx1 : Float32, fy1 : Float32,
+      rw : Int32, rh : Int32,
+      pad_l : Int32, pad_t : Int32,
+      cw : Int32, ch : Int32,
+      tx0 : Float32, ty0 : Float32, tw : Float32, th : Float32,
+      sigma_px : Float32,
+      crop_mat : Garnet::Math::Mat4
+
+    private def compute_blur_subregion(blur : BackdropBlur, width : Float32, height : Float32,
+                                       transform : Garnet::Math::Mat4, projection : Garnet::Math::Mat4,
+                                       target : RenderTarget, pixel_scale : Float32) : BlurSubregion?
+      return if width <= 0_f32 || height <= 0_f32
+      mat = projection * transform
+      o = mat.transform(0_f32, 0_f32)
+      rx = mat.transform(width, 0_f32)
+      by = mat.transform(0_f32, height)
+      fx0 = (o[0] + 1_f32) * target.width * 0.5_f32
+      fy0 = (1_f32 - o[1]) * target.height * 0.5_f32
+      fx1 = (rx[0] + 1_f32) * target.width * 0.5_f32
+      fy0_r = (1_f32 - rx[1]) * target.height * 0.5_f32
+      fx0_b = (by[0] + 1_f32) * target.width * 0.5_f32
+      fy1 = (1_f32 - by[1]) * target.height * 0.5_f32
+
+      return unless (fy0_r - fy0).abs < 0.75_f32 && (fx0_b - fx0).abs < 0.75_f32
+      span_x = fx1 - fx0
+      span_y = fy1 - fy0
+      return unless span_x >= 1.5_f32 && span_y >= 1.5_f32
+
+      rw = span_x.round.to_i.clamp(1, target.width)
+      rh = span_y.round.to_i.clamp(1, target.height)
+      sigma_px = if blur.space.output_pixels?
+                   blur.sigma * pixel_scale
+                 else
+                   blur.sigma * (span_x / width)
+                 end
+      pad = {(sigma_px * 2.5_f32).ceil.to_i, 4}.max.clamp(4, 32)
+      pad_l = pad
+      pad_r = pad + ((rw + 2 * pad).odd? ? 1 : 0)
+      pad_t = pad
+      pad_b = pad + ((rh + 2 * pad).odd? ? 1 : 0)
+      cw = rw + pad_l + pad_r
+      ch = rh + pad_t + pad_b
+
+      px_per_x = span_x / rw
+      px_per_y = span_y / rh
+      tx0 = fx0 - pad_l * px_per_x
+      tx1 = fx1 + pad_r * px_per_x
+      ty0 = fy0 - pad_t * px_per_y
+      ty1 = fy1 + pad_b * px_per_y
+      tw = tx1 - tx0
+      th = ty1 - ty0
+      return unless tw > 0_f32 && th > 0_f32
+
+      crop_sx = target.width.to_f32 / tw
+      crop_tx = (target.width.to_f32 - tx0 - tx1) / tw
+      crop_sy = target.height.to_f32 / th
+      crop_ty = (ty0 + ty1 - target.height.to_f32) / th
+      crop_mat = Garnet::Math::Mat4.identity.translate(crop_tx, crop_ty).scale(crop_sx, crop_sy)
+
+      BlurSubregion.new(fx0, fy0, fx1, fy1, rw, rh, pad_l, pad_t, cw, ch, tx0, ty0, tw, th, sigma_px, crop_mat)
+    end
+
+    private def blur_texture_single(source : Texture, sub_target : RenderTarget, sigma : Float32) : Texture
+      return source if sigma <= 0.1_f32
+      step_mark = transient_targets.checkpoint
+      content = source
+      wanted = blur_reduction(sigma, sub_target)
+      reduction = 1
+      while reduction < wanted
+        reduction *= 2
+        content = render_transient([surface_draw(content)], reduced(sub_target, reduction))
+      end
+      small = reduced(sub_target, reduction)
+      eff_sigma = sigma / reduction
+      content = render_transient([effect_draw(content, BlurPass.new(eff_sigma, true))], small)
+      content = render_transient([effect_draw(content, BlurPass.new(eff_sigma, false))], small)
+      transient_targets.release_since(step_mark, keep: content)
+      content
+    end
+
+    private def tent_stops(index : Int32, total_steps : Int32) : Array(GradientStop)
+      n = total_steps.to_f32
+      c0 = Garnet::Color.new(1_f32, 1_f32, 1_f32, 0_f32)
+      c1 = Garnet::Color.new(1_f32, 1_f32, 1_f32, 1_f32)
+      if index == 0
+        [GradientStop.new(0_f32, c1), GradientStop.new(1_f32 / n, c0)]
+      elsif index == total_steps
+        [GradientStop.new((total_steps - 1) / n, c0), GradientStop.new(1_f32, c1)]
+      else
+        [
+          GradientStop.new((index - 1) / n, c0),
+          GradientStop.new(index / n, c1),
+          GradientStop.new((index + 1) / n, c0),
+        ]
+      end
+    end
+
+    private def build_progressive_blur_texture(src : Texture, sub_target : RenderTarget, blur : BackdropBlur,
+                                               region : BlurSubregion, width : Float32, height : Float32) : Texture
+      sigma_px = region.sigma_px
+      if !blur.progressive? || blur.steps <= 1
+        eff = sigma_px * blur.start_strength
+        blurred = blur_texture_single(src, sub_target, eff)
+        if blurred.width != sub_target.width || blurred.height != sub_target.height
+          blurred = render_transient([surface_draw(blurred)], sub_target)
+        end
+        return blurred
+      end
+
+      steps = blur.steps.clamp(2, 4)
+      fractions = case steps
+                  when 2 then {0.38_f32, 1.0_f32}
+                  when 3 then {0.22_f32, 0.52_f32, 1.0_f32}
+                  else        {0.16_f32, 0.36_f32, 0.64_f32, 1.0_f32}
+                  end
+
+      levels = Array(Texture).new(steps + 1)
+      levels << src
+      prev_tex = src
+      prev_sigma = 0_f32
+      fractions.each do |frac|
+        target_s = frac * sigma_px
+        delta_s = ::Math.sqrt({(target_s * target_s - prev_sigma * prev_sigma).to_f64, 0.0}.max).to_f32
+        band = if prev_tex.width == sub_target.width && prev_tex.height == sub_target.height
+                 blur_texture_single(prev_tex, sub_target, delta_s)
+               else
+                 blur_texture_single(src, sub_target, target_s)
+               end
+        levels << band
+        prev_tex = band
+        prev_sigma = target_s
+      end
+
+      lx0 = blur.normalized? ? blur.x0 * width : blur.x0
+      ly0 = blur.normalized? ? blur.y0 * height : blur.y0
+      lx1 = blur.normalized? ? blur.x1 * width : blur.x1
+      ly1 = blur.normalized? ? blur.y1 * height : blur.y1
+
+      qx0 = (region.pad_l + lx0 * (region.rw.to_f32 / width)) / region.cw.to_f32
+      qy0 = (region.pad_t + ly0 * (region.rh.to_f32 / height)) / region.ch.to_f32
+      qx1 = (region.pad_l + lx1 * (region.rw.to_f32 / width)) / region.cw.to_f32
+      qy1 = (region.pad_t + ly1 * (region.rh.to_f32 / height)) / region.ch.to_f32
+
+      if blur.start_strength >= blur.end_strength
+        sx, sy = qx1, qy1
+        bx, by = qx0, qy0
+        lo_s, hi_s = blur.end_strength, blur.start_strength
+      else
+        sx, sy = qx0, qy0
+        bx, by = qx1, qy1
+        lo_s, hi_s = blur.start_strength, blur.end_strength
+      end
+
+      delta_s = hi_s - lo_s
+      dx = bx - sx
+      dy = by - sy
+      p0x = sx - dx * (lo_s / delta_s)
+      p0y = sy - dy * (lo_s / delta_s)
+      p1x = sx + dx * ((1_f32 - lo_s) / delta_s)
+      p1y = sy + dy * ((1_f32 - lo_s) / delta_s)
+      if (p1x - p0x).abs < 1e-5_f32 && (p1y - p0y).abs < 1e-5_f32
+        last = levels.last
+        return last.width == sub_target.width && last.height == sub_target.height ? last : render_transient([surface_draw(last)], sub_target)
+      end
+
+      comp_draws = Array(Draw).new(levels.size)
+      levels.each_with_index do |tex, idx|
+        grad = LinearGradient.new(p0x, p0y, p1x, p1y, tent_stops(idx, steps))
+        mat = Material.new(TextureRegion.new(tex), Sampler.new(Filter::Linear), gradient: grad)
+        comp_draws << Draw.new(Drawing::QUAD, mat, SURFACE_DRAW_TRANSFORM, DirectBlend::Additive)
+      end
+
+      render_transient(comp_draws, sub_target)
+    end
+
+    private def emit_blur_composite(result : Texture, region : BlurSubregion, width : Float32, height : Float32,
+                                    mesh : Mesh?, transform : Garnet::Math::Mat4, projection : Garnet::Math::Mat4,
+                                    draws : Array(Draw)) : Nil
+      tex_region = TextureRegion.new(result, region.pad_l, region.pad_t, region.rw, region.rh)
+      mat = Material.new(tex_region, Sampler.new(Filter::Linear))
+      if m = mesh
+        draws << Draw.new(m, mat, projection * transform)
+      else
+        draws << Draw.new(Drawing::QUAD, mat, projection * transform * Garnet::Math::Mat4.identity.scale(width, height))
+      end
+    end
+
+    private def collect_remapped_backdrop(source_draws : Array(Draw), region : BlurSubregion, output : Array(Draw)) : Nil
+      min_x = region.tx0.floor.to_i
+      min_y = region.ty0.floor.to_i
+      max_x = (region.tx0 + region.tw).ceil.to_i
+      max_y = (region.ty0 + region.th).ceil.to_i
+      scale_x = region.cw.to_f32 / region.tw
+      scale_y = region.ch.to_f32 / region.th
+
+      source_draws.each do |draw|
+        copied = draw
+        if sc = draw.drawing_scissor
+          next if sc.right <= min_x || sc.left >= max_x || sc.bottom <= min_y || sc.top >= max_y
+          sl = ((sc.left - region.tx0) * scale_x).floor.to_i.clamp(0, region.cw)
+          st = ((sc.top - region.ty0) * scale_y).floor.to_i.clamp(0, region.ch)
+          sr = ((sc.right - region.tx0) * scale_x).ceil.to_i.clamp(0, region.cw)
+          sb = ((sc.bottom - region.ty0) * scale_y).ceil.to_i.clamp(0, region.ch)
+          next if sl >= sr || st >= sb
+          copied.drawing_scissor = DrawingScissor.new(sl, st, sr, sb)
+        end
+        copied.transform = region.crop_mat * draw.transform
+        output << copied
+      end
+    end
+
+    @[NoInline]
+    private def append_backdrop_blur(operation : BackdropBlurOp, target : RenderTarget, projection : Garnet::Math::Mat4,
+                                     draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      region = compute_blur_subregion(operation.blur, operation.width, operation.height, operation.transform, projection, target, pixel_scale)
+      return unless region && region.sigma_px > 0.1_f32
+
+      remapped = acquire_draw_list
+      blur_mark = transient_targets.checkpoint
+      result = nil.as(Texture?)
+      begin
+        if stack = @__backdrop_draw_stack
+          stack.each { |outer| collect_remapped_backdrop(outer, region, remapped) }
+        end
+        collect_remapped_backdrop(draws, region, remapped)
+        return if remapped.empty?
+
+        sub_target = RenderTarget.new(region.cw, region.ch, format: target.format)
+        with_pass_hint("post.backdrop_blur") do
+          batched = DrawBatcher2D.batch(remapped)
+          src = render_transient(batched, sub_target)
+          result = build_progressive_blur_texture(src, sub_target, operation.blur, region, operation.width, operation.height)
+        end
+      ensure
+        release_draw_list(remapped)
+        transient_targets.release_since(blur_mark, keep: result)
+      end
+
+      if tex = result
+        emit_blur_composite(tex, region, operation.width, operation.height, operation.mesh, operation.transform, projection, draws)
+      end
+    end
+
+    @[NoInline]
+    private def append_progressive_blur(operation : ProgressiveBlurOp, target : RenderTarget, projection : Garnet::Math::Mat4,
+                                        draws : Array(Draw), pixel_scale : Float32, mark : Int32) : Nil
+      region = compute_blur_subregion(operation.blur, operation.width, operation.height, operation.transform, projection, target, pixel_scale)
+      unless region && region.sigma_px > 0.1_f32
+        append_drawing(operation.content, target, projection, draws, pixel_scale, mark)
+        return
+      end
+
+      blur_mark = transient_targets.checkpoint
+      result = nil.as(Texture?)
+      begin
+        sub_target = RenderTarget.new(region.cw, region.ch, format: target.format)
+        sub_projection = region.crop_mat * projection
+        with_pass_hint("post.progressive_blur") do
+          src = render_drawing_pass(operation.content, sub_target, sub_projection, pixel_scale)
+          result = build_progressive_blur_texture(src, sub_target, operation.blur, region, operation.width, operation.height)
+        end
+      ensure
+        transient_targets.release_since(blur_mark, keep: result)
+      end
+
+      if tex = result
+        emit_blur_composite(tex, region, operation.width, operation.height, operation.mesh, operation.transform, projection, draws)
+      end
+    end
+
     private def drawing_uses_hdr?(drawing : Drawing) : Bool
       drawing.any? do |operation|
         case operation
-        when View3DOp        then operation.frame.target.format.hdr?
-        when PrimitiveOp     then operation.primitive.hdr_source?
-        when PictureOp       then drawing_uses_hdr?(operation.content)
-        when LayerOp         then drawing_uses_hdr?(operation.content)
-        when RectangleClipOp then drawing_uses_hdr?(operation.content)
-        when BlendOp         then drawing_uses_hdr?(operation.content)
-        when EffectsOp       then drawing_uses_hdr?(operation.content)
-        else                      false
+        when View3DOp          then operation.frame.target.format.hdr?
+        when PrimitiveOp       then operation.primitive.hdr_source?
+        when PictureOp         then drawing_uses_hdr?(operation.content)
+        when LayerOp           then drawing_uses_hdr?(operation.content)
+        when RectangleClipOp   then drawing_uses_hdr?(operation.content)
+        when BlendOp           then drawing_uses_hdr?(operation.content)
+        when EffectsOp         then drawing_uses_hdr?(operation.content)
+        when ProgressiveBlurOp then drawing_uses_hdr?(operation.content)
+        else                        false
         end
       end
     end

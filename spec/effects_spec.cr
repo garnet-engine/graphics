@@ -308,3 +308,39 @@ it "builds and validates 3D ColorLUT strip images and parameters" do
   expect_raises(ArgumentError) { Garnet::Graphics::ColorLUT.identity_image(1) }
   expect_raises(ArgumentError) { Garnet::Graphics::ColorLUT.identity_image(128) }
 end
+
+it "validates BackdropBlur and records BackdropBlurOp and ProgressiveBlurOp" do
+  uniform = Garnet::Graphics::BackdropBlur.new(6.0)
+  uniform.sigma.should eq(6.0_f32)
+  uniform.progressive?.should be_false
+  uniform.steps.should eq(1)
+
+  prog = Garnet::Graphics::BackdropBlur.progressive(5.0, 0.0, 0.0, 0.75, 0.0, normalized: true, steps: 3)
+  prog.progressive?.should be_true
+  prog.normalized?.should be_true
+  prog.steps.should eq(3)
+  prog.start_strength.should eq(1.0_f32)
+  prog.end_strength.should eq(0.0_f32)
+
+  expect_raises(ArgumentError) { Garnet::Graphics::BackdropBlur.new(-1.0) }
+  expect_raises(ArgumentError) { Garnet::Graphics::BackdropBlur.new(33.0) }
+  expect_raises(ArgumentError) { Garnet::Graphics::BackdropBlur.new(4.0, steps: 0) }
+  expect_raises(ArgumentError) { Garnet::Graphics::BackdropBlur.new(4.0, steps: 5) }
+  expect_raises(ArgumentError) { Garnet::Graphics::BackdropBlur.new(4.0, start_strength: 1.5) }
+
+  drawing = Garnet::Graphics::Drawing.record do |r|
+    r.backdrop_blur(uniform, 200, 80)
+    r.progressive_blur(prog, 200, 80) do
+      r.draw_mesh(Garnet::Graphics::Drawing::QUAD, Garnet::Graphics::Material.new(Garnet::Graphics::TextureRegion.new(Garnet::Graphics::Drawing.white)))
+    end
+  end
+  drawing.size.should eq(2)
+  bop = drawing[0].as(Garnet::Graphics::BackdropBlurOp)
+  bop.blur.should eq(uniform)
+  bop.width.should eq(200_f32)
+  bop.height.should eq(80_f32)
+
+  pop = drawing[1].as(Garnet::Graphics::ProgressiveBlurOp)
+  pop.blur.should eq(prog)
+  pop.content.size.should eq(1)
+end

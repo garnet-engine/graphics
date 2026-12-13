@@ -41,10 +41,20 @@ module Garnet::Graphics
     def stops : Array(GradientStop)
       @stops.dup
     end
+
+    def stop_count : Int32
+      @stops.size
+    end
+
+    def each_stop(& : GradientStop, Int32 -> Nil) : Nil
+      @stops.each_with_index { |stop, index| yield stop, index }
+    end
   end
 
   class LinearGradient < Gradient
     getter x0 : Float32, y0 : Float32, x1 : Float32, y1 : Float32
+
+    def_equals_and_hash @x0, @y0, @x1, @y1, @stops, @spread, @transform, @interpolation
 
     def initialize(x0 : Number, y0 : Number, x1 : Number, y1 : Number, stops : Enumerable(GradientStop), spread = GradientSpread::Pad, transform = PaintTransform.new, interpolation : GradientInterpolation = GradientInterpolation::PremultipliedLinear)
       @x0, @y0, @x1, @y1 = x0.to_f32, y0.to_f32, x1.to_f32, y1.to_f32
@@ -59,6 +69,8 @@ module Garnet::Graphics
     getter x0 : Float32, y0 : Float32, radius0 : Float32
     getter x1 : Float32, y1 : Float32, radius1 : Float32
 
+    def_equals_and_hash @x0, @y0, @radius0, @x1, @y1, @radius1, @stops, @spread, @transform, @interpolation
+
     def initialize(x0 : Number, y0 : Number, radius0 : Number, x1 : Number, y1 : Number, radius1 : Number, stops : Enumerable(GradientStop), spread = GradientSpread::Pad, transform = PaintTransform.new, interpolation : GradientInterpolation = GradientInterpolation::PremultipliedLinear)
       @x0, @y0, @radius0 = x0.to_f32, y0.to_f32, radius0.to_f32
       @x1, @y1, @radius1 = x1.to_f32, y1.to_f32, radius1.to_f32
@@ -70,6 +82,8 @@ module Garnet::Graphics
   # Convenience description for a centered radial gradient.
   class RadialGradient < Gradient
     getter x : Float32, y : Float32, radius : Float32
+
+    def_equals_and_hash @x, @y, @radius, @stops, @spread, @transform, @interpolation
 
     def initialize(x : Number, y : Number, radius : Number, stops : Enumerable(GradientStop), spread = GradientSpread::Pad, transform = PaintTransform.new, interpolation : GradientInterpolation = GradientInterpolation::PremultipliedLinear)
       @x, @y, @radius = x.to_f32, y.to_f32, radius.to_f32

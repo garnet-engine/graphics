@@ -26,8 +26,19 @@ module Garnet::Graphics
     # uniform buffer once per pass instead of re-uploading per draw.
     getter? default_paint_params = false
 
+    # True when `#params` references an immutable cached `Bytes` slice (either
+    # the zeroed default paint block or a cached gradient paint block), so
+    # renderers can elide redundant parameter uploads when consecutive draws
+    # reuse the same slice.
+    getter? stable_paint_params = false
+
+    MAX_GRADIENT_CACHE = 256
+
     @paint_block = Shaders::Draw2D::Draw2DPaint.new
     @default_paint_bytes = Bytes.new(Shaders::Draw2D::Draw2DPaint::SIZE, 0_u8)
+    @gradient_cache = {} of Gradient => Bytes
+    @last_gradient : Gradient? = nil
+    @last_gradient_bytes : Bytes? = nil
     @blend = Shaders::Draw2D::BlendParams.new
     @displacement = Shaders::Draw2D::DisplacementParams.new
     @color_matrix = Shaders::Draw2D::ColorMatrixParams.new
@@ -95,6 +106,8 @@ module Garnet::Graphics
       if material.effect && (material.gradient || material.pattern)
         raise ArgumentError.new("Image effects cannot have a gradient or pattern paint")
       end
+      @default_paint_params = false
+      @stable_paint_params = false
       case effect = material.effect
       when Nil
         paint_params(material)
@@ -218,14 +231,38 @@ module Garnet::Graphics
     end
 
     private def paint_params(material : Material) : Bytes
-      if material.gradient.nil? && material.pattern.nil?
+      gradient = material.gradient
+      pattern = material.pattern
+      if gradient.nil? && pattern.nil?
         @default_paint_params = true
+        @stable_paint_params = true
         return @default_paint_bytes
       end
+      if pattern.nil? && gradient
+        @default_paint_params = false
+        @stable_paint_params = true
+        if (last = @last_gradient) && (last.same?(gradient) || last == gradient) && (bytes = @last_gradient_bytes)
+          return bytes
+        end
+        if cached = @gradient_cache[gradient]?
+          @last_gradient = gradient
+          @last_gradient_bytes = cached
+          return cached
+        end
+        block = @paint_block.clear
+        gradient_params(block, gradient)
+        packed = block.bytes.dup
+        @gradient_cache.clear if @gradient_cache.size >= MAX_GRADIENT_CACHE
+        @gradient_cache[gradient] = packed
+        @last_gradient = gradient
+        @last_gradient_bytes = packed
+        return packed
+      end
       @default_paint_params = false
+      @stable_paint_params = false
       block = @paint_block.clear
-      gradient_params(block, material.gradient)
-      if pattern = material.pattern
+      gradient_params(block, gradient)
+      if pattern
         region = pattern.region
         t = pattern.transform
         block.pattern = StaticArray[pattern.width, pattern.height, pattern.extend_x.value.to_f32, pattern.extend_y.value.to_f32]
@@ -243,8 +280,8 @@ module Garnet::Graphics
     # a vector.
     private def gradient_params(block : Shaders::Draw2D::Draw2DPaint, gradient : Gradient?) : Nil
       return unless gradient
-      stops = gradient.stops
-      raise ArgumentError.new("This renderer supports at most 16 gradient stops") if stops.size > 16
+      count = gradient.stop_count
+      raise ArgumentError.new("This renderer supports at most 16 gradient stops") if count > 16
       kind, geometry = case gradient
                        when LinearGradient
                          {1_f32, StaticArray[gradient.x0, gradient.y0, gradient.x1, gradient.y1]}
@@ -255,13 +292,13 @@ module Garnet::Graphics
                        else
                          raise ArgumentError.new("Unsupported gradient type")
                        end
-      block.gradient = StaticArray[kind, gradient.spread.value.to_f32, stops.size.to_f32, gradient.interpolation.value.to_f32]
+      block.gradient = StaticArray[kind, gradient.spread.value.to_f32, count.to_f32, gradient.interpolation.value.to_f32]
       block.geometry = geometry
       t = gradient.transform
       start_x, start_y = gradient.is_a?(TwoCircleGradient) ? {gradient.x0, gradient.y0} : {0_f32, 0_f32}
       block.gradient_rows = {StaticArray[t.a, t.c, t.e, start_x], StaticArray[t.b, t.d, t.f, start_y]}
       offsets = StaticArray(Float32, 16).new(0_f32)
-      stops.each_with_index do |stop, index|
+      gradient.each_stop do |stop, index|
         color = stop.color
         block.set_stops(index, StaticArray[color.red, color.green, color.blue, color.alpha])
         offsets[index] = stop.offset

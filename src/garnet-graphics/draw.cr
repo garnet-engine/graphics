@@ -134,8 +134,10 @@ module Garnet::Graphics
     property blend : DirectBlend
     # :nodoc:
     property drawing_scissor : DrawingScissor? = nil
+    # :nodoc:
+    property? transient : Bool = false
 
-    def initialize(@mesh : Mesh, @material : Material, @transform = Garnet::Math::Mat4.identity, @blend = DirectBlend::SourceOver)
+    def initialize(@mesh : Mesh, @material : Material, @transform = Garnet::Math::Mat4.identity, @blend = DirectBlend::SourceOver, @transient = false)
     end
   end
 end

@@ -67,6 +67,35 @@ describe G2D::Draw2DUniforms do
     uniforms.params.all?(&.zero?).should be_true
     uniforms.params(white_material(effect: G2D::ToneMap.new))
     uniforms.default_paint_params?.should be_false
+    uniforms.stable_paint_params?.should be_false
+  end
+
+  it "caches packed gradient uniforms and only recomputes when the gradient changes" do
+    stops_a = [G2D::GradientStop.new(0, Garnet::Color::WHITE), G2D::GradientStop.new(1, Garnet::Color::BLACK)]
+    stops_b = [G2D::GradientStop.new(0, Garnet::Color::BLACK), G2D::GradientStop.new(1, Garnet::Color::WHITE)]
+    g1 = G2D::LinearGradient.new(0, 0, 10, 0, stops_a)
+    g2 = G2D::LinearGradient.new(0, 0, 10, 0, stops_a)
+    g3 = G2D::LinearGradient.new(0, 0, 10, 0, stops_b)
+    g1.should eq(g2)
+    g1.should_not eq(g3)
+
+    uniforms = G2D::Draw2DUniforms.new
+    b1 = uniforms.params(white_material(gradient: g1))
+    uniforms.stable_paint_params?.should be_true
+    uniforms.default_paint_params?.should be_false
+
+    b2 = uniforms.params(white_material(gradient: g2))
+    uniforms.stable_paint_params?.should be_true
+    b2.to_unsafe.should eq(b1.to_unsafe)
+
+    b3 = uniforms.params(white_material(gradient: g3))
+    uniforms.stable_paint_params?.should be_true
+    b3.to_unsafe.should_not eq(b1.to_unsafe)
+    b3.should_not eq(b1)
+
+    # Returning to an earlier gradient reuses its cached slice without repacking
+    b4 = uniforms.params(white_material(gradient: g1))
+    b4.to_unsafe.should eq(b1.to_unsafe)
   end
 
   it "rejects coverage masks on effects that read the backdrop" do
