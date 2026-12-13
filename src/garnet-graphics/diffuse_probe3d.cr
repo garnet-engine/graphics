@@ -85,7 +85,7 @@ module Garnet::Graphics
     def self.from_texture(texture : Texture, *, intensity : Number = 1_f32) : self?
       source = texture.resource.source.as?(Content::Source)
       decoder = texture.resource.decoder
-      return nil unless source && decoder
+      return unless source && decoder
       image = source.open { |io| decoder.decode(io) }
       sampled = (image.width > 128 || image.height > 64) ? image.downscale(128) : image
       from_equirectangular(sampled, intensity: intensity.to_f32)

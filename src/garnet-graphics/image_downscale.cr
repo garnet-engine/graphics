@@ -225,7 +225,7 @@ module Garnet::Graphics
     end
 
     def texture_data(io : IO) : TextureData?
-      data = @decoder.texture_data(io) || return nil
+      data = @decoder.texture_data(io) || return
       space = @color_space || data.color_space
       if space != data.color_space
         data = TextureData.new(data.format, data.width, data.height, data.levels,
