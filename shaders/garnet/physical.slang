@@ -320,10 +320,15 @@ public float3 specularEnvironment(Sampler2D image, float3 normal, float3 eye, fl
     float spread = roughness * roughness;
     float mip = spread * 5.0;
     float3 radiance = image.SampleLevel(environmentUV(direction, flip), mip).rgb;
-    float3 broad = image.SampleLevel(environmentUV(normalize(direction + tangent * spread), flip), mip).rgb
-                 + image.SampleLevel(environmentUV(normalize(direction - tangent * spread), flip), mip).rgb
-                 + image.SampleLevel(environmentUV(normalize(direction + bitangent * spread), flip), mip).rgb
-                 + image.SampleLevel(environmentUV(normalize(direction - bitangent * spread), flip), mip).rgb;
+    // Evaluate the same four off-axis samples without duplicating the
+    // spherical projection (atan2 and asin) for each tap in Shader Model 5.1.
+    float3 broad = float3(0.0);
+    [loop] for (int tap = 0; tap < 4; ++tap) {
+        float3 basis = tap < 2 ? tangent : bitangent;
+        float offset = (tap & 1) == 0 ? spread : -spread;
+        float2 uv = environmentUV(normalize(direction + basis * offset), flip);
+        broad += image.SampleLevel(uv, mip).rgb;
+    }
     float ndv = clamp(dot(normal, eye), 0.0, 1.0);
     float3 f0 = lerp(float3(0.04), albedo, metallic);
     float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
@@ -401,11 +406,18 @@ public float3 specularReflectionProbe(Sampler2D image, float3 worldPos, float3 n
     float3 tangent = normalize(cross(axis, direction));
     float3 bitangent = cross(direction, tangent);
     float spread = roughness * roughness;
-    float3 radiance = sampleReflectionMap(image, direction, atlasSize, flip, isCubemap);
-    float3 broad = sampleReflectionMap(image, normalize(direction + tangent * spread), atlasSize, flip, isCubemap)
-                 + sampleReflectionMap(image, normalize(direction - tangent * spread), atlasSize, flip, isCubemap)
-                 + sampleReflectionMap(image, normalize(direction + bitangent * spread), atlasSize, flip, isCubemap)
-                 + sampleReflectionMap(image, normalize(direction - bitangent * spread), atlasSize, flip, isCubemap);
+    // Keep the cube-face selection and lat-long projection in a single
+    // loop body. The centre tap is unmodified, as for a zero-width lobe.
+    float3 radiance = float3(0.0);
+    float3 broad = float3(0.0);
+    [loop] for (int tap = 0; tap < 5; ++tap) {
+        float3 basis = tap < 2 ? tangent : bitangent;
+        float offset = (tap & 1) == 0 ? spread : -spread;
+        float3 ray = tap == 4 ? direction : normalize(direction + basis * offset);
+        float3 sampleColor = sampleReflectionMap(image, ray, atlasSize, flip, isCubemap);
+        if (tap == 4) radiance = sampleColor;
+        else broad += sampleColor;
+    }
     float3 f0 = lerp(float3(0.04), albedo, metallic);
     float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - max(dot(normal, eye), 0.0), 5.0);
     return lerp(radiance, broad * 0.25, spread * 0.8) * fresnel * originIntensity.w;
