@@ -94,7 +94,7 @@ it "preserves intersected drawing scissors in flatten_simple_2d?" do
   renderer = ScissorDrawingRenderer.new
   mesh = Garnet::Graphics::Drawing.quad
   material = Garnet::Graphics::Material.new(Garnet::Graphics::TextureRegion.new(Garnet::Graphics::Drawing.white))
-  inner = Garnet::Graphics::Drawing.record { |canvas| canvas.draw_mesh(mesh, material) }
+  inner = Garnet::Graphics::Drawing.record(&.draw_mesh(mesh, material))
   inner_clip = Garnet::Graphics::RectangleClipOp.new(
     inner,
     Garnet::Graphics::RectangleClip.new(100_f32, 100_f32),

@@ -141,7 +141,7 @@ module Garnet::Graphics
           end
         end
       end
-      return nil unless any && min_x.finite?
+      return unless any && min_x.finite?
       ViewBounds.new(min_x, max_x, min_y, max_y)
     end
 
