@@ -103,4 +103,15 @@ describe "Compute passes, Forward+ clustered lighting, local shadow atlas and st
     buf.element_count.should eq(200)
     Garnet::Graphics::DrawingRenderer::EMPTY_SHADOW_FIELDS.size.should eq(Garnet::Graphics::Environment3D::UNIFORM_MAX_LIGHTS * 24)
   end
+
+  it "wraps a StorageImage as a sampleable Texture via StorageImageSource" do
+    img = Garnet::Graphics::StorageImage.new(128, 128, Garnet::Graphics::ColorFormat::RGBA16F)
+    tex = img.to_texture
+    tex.width.should eq(128)
+    tex.height.should eq(128)
+    tex.resource.info.format.should eq(Garnet::Graphics::ColorFormat::RGBA16F)
+    tex.resource.info.color_space.should eq(Garnet::Graphics::ColorSpace::Linear)
+    src = tex.resource.source.as(Garnet::Graphics::StorageImageSource)
+    src.image.should be(img)
+  end
 end

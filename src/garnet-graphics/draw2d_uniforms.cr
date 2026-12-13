@@ -241,8 +241,8 @@ module Garnet::Graphics
       if pattern.nil? && gradient
         @default_paint_params = false
         @stable_paint_params = true
-        if (last = @last_gradient) && (last.same?(gradient) || last == gradient)
-          return @last_gradient_bytes.not_nil!
+        if (last = @last_gradient) && (last.same?(gradient) || last == gradient) && (bytes = @last_gradient_bytes)
+          return bytes
         end
         if cached = @gradient_cache[gradient]?
           @last_gradient = gradient

@@ -8,8 +8,10 @@ module Garnet::Graphics
 
     # Returns a compacted draw list with adjacent compatible simple 2D draws
     # merged into single `Draw` entries using full-texture UVs and identity
-    # clip-space transforms.
-    def self.batch(draws : Array(Draw)) : Array(Draw)
+    # clip-space transforms. When *ephemeral* is provided, newly synthesized
+    # merged meshes are appended to it so renderers can release their GPU
+    # buffers deterministically once the pass finishes.
+    def self.batch(draws : Array(Draw), ephemeral : Array(Mesh)? = nil) : Array(Draw)
       return draws if draws.size < 2
       output = Array(Draw).new(draws.size)
       index = 0
@@ -24,7 +26,7 @@ module Garnet::Graphics
         if run_end - index == 1
           output << first
         else
-          output << merge_run(draws, index, run_end, total_verts, total_indices, first)
+          output << merge_run(draws, index, run_end, total_verts, total_indices, first, ephemeral)
         end
         index = run_end
       end
@@ -73,7 +75,8 @@ module Garnet::Graphics
     end
 
     private def self.merge_run(draws : Array(Draw), start : Int32, finish : Int32,
-                               total_verts : Int32, total_indices : Int32, first : Draw) : Draw
+                               total_verts : Int32, total_indices : Int32, first : Draw,
+                               ephemeral : Array(Mesh)? = nil) : Draw
       positions = Array(Float32).new(total_verts * 2)
       uvs = Array(Float32).new(total_verts * 2)
       indices = Array(UInt32).new(total_indices)
@@ -88,6 +91,7 @@ module Garnet::Graphics
       end
 
       mesh = Mesh.new(Stream(Float32).new(positions), Stream(Float32).new(uvs), Stream(UInt32).new(indices))
+      ephemeral << mesh if ephemeral
       material = Material.new(TextureRegion.new(first.material.region.texture), first.material.sampler, first.material.tint)
       result = Draw.new(mesh, material, Garnet::Math::Mat4.identity, first.blend, transient: true)
       result.drawing_scissor = first.drawing_scissor
@@ -97,8 +101,10 @@ module Garnet::Graphics
     private def self.append_draw(draw : Draw, positions : Array(Float32), uvs : Array(Float32),
                                  indices : Array(UInt32), base_vertex : UInt32) : Nil
       mesh = draw.mesh
-      src_pos = mesh.positions
-      src_uv = mesh.uvs
+      # Bulk-read position/UV streams once: indexing `Stream(T)#[]` re-reads from
+      # byte 0 on every access ($O(N^2)$ per mesh).
+      src_pos = mesh.positions.to_a
+      src_uv = mesh.uvs.to_a
       region = draw.material.region
       matrix = draw.transform
 
@@ -106,14 +112,14 @@ module Garnet::Graphics
       vertex = 0
       while vertex < vertex_count
         offset = vertex * 2
-        px, py = matrix.transform(src_pos[offset], src_pos[offset + 1])
+        px, py = matrix.transform(src_pos.unsafe_fetch(offset), src_pos.unsafe_fetch(offset + 1))
         positions << px << py
-        u, v = region.uv(src_uv[offset], src_uv[offset + 1])
+        u, v = region.uv(src_uv.unsafe_fetch(offset), src_uv.unsafe_fetch(offset + 1))
         uvs << u << v
         vertex += 1
       end
 
-      mesh.indices.each { |index| indices << (base_vertex + index) }
+      mesh.indices.to_a.each { |index| indices << (base_vertex + index) }
     end
   end
 end

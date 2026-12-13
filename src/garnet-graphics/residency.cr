@@ -35,7 +35,13 @@ module Garnet::Graphics
     @revision = 0_u64
     @entries = {} of Key => Entry
 
-    def initialize(@limit = 128_i64*1024*1024)
+    DEFAULT_LIMIT = {% if flag?(:ios) || flag?(:android) || flag?(:wasm32) %}
+                      256_i64 * 1024 * 1024
+                    {% else %}
+                      2048_i64 * 1024 * 1024
+                    {% end %}
+
+    def initialize(@limit = DEFAULT_LIMIT)
       raise ArgumentError.new("Invalid resident cache budget") if limit < 0
     end
 
@@ -83,6 +89,7 @@ module Garnet::Graphics
 
     @__auto_collect_interval : Time::Span? = 2.seconds
     @__last_auto_collect : Time::Instant? = nil
+    @__auto_collect_pending = false
     # Explicit releases: `incoming` is filled from any thread; `present`
     # moves it to `in_flight` when it starts and releases `ready` (moved
     # there by the previous present) once the GPU has finished.
@@ -218,9 +225,16 @@ module Garnet::Graphics
     end
 
     # Sweeps dead cache entries when the automatic interval has elapsed.
-    # Renderers call this after presenting a frame.
+    # Renderers call this after presenting a frame. If presentation happens
+    # inside an active `render_scope` (such as `with_frame_targets`), the
+    # sweep is deferred until the outermost scope exits.
     private def auto_collect : Nil
-      return if @closed || render_storage_active?
+      return if @closed
+      if render_storage_active?
+        @__auto_collect_pending = true
+        return
+      end
+      @__auto_collect_pending = false
       interval = @__auto_collect_interval || return
       now = Time.instant
       last = @__last_auto_collect
@@ -265,9 +279,20 @@ module Garnet::Graphics
       trim_resident_storage unless render_storage_active?
     end
 
+    # GPU allocation footprint recorded for a cached vertex/index stream.
+    # Backends with page-aligned buffer allocations (such as Metal) override
+    # this so small buffers cannot silently outgrow the residency budget.
+    private def stream_gpu_bytes(logical_bytes : Int64) : Int64
+      logical_bytes
+    end
+
+    private def release_ephemeral_mesh(mesh : Mesh) : Nil
+      release(mesh)
+    end
+
     private def cache_stream(stream : Stream(T)) forall T
       kind = {% if T == Float32 %} 1_u8 {% else %} 2_u8 {% end %}
-      resource_residency.touch({kind, Graphics.cache_key(stream)}, stream.size.to_i64*sizeof(T))
+      resource_residency.touch({kind, Graphics.cache_key(stream)}, stream_gpu_bytes(stream.size.to_i64 * sizeof(T)))
     end
 
     private def forget_stream(stream : Stream(T)) forall T
@@ -276,7 +301,11 @@ module Garnet::Graphics
     end
 
     private def trim_resident_storage : Nil
-      return if @closed || resource_residency.bytes <= resource_residency.limit
+      return if @closed
+      if @__auto_collect_pending && !render_storage_active?
+        auto_collect
+      end
+      return if resource_residency.bytes <= resource_residency.limit
       finish_cache_release
       resource_residency.trim do |(kind, key)|
         case kind

@@ -140,6 +140,7 @@ module Garnet::Graphics
     # morphed, velocity-tracked and surface draws are never batched.
     DEPTH_OPAQUE_SINGLE = Material3D.new(double_sided: false)
     DEPTH_OPAQUE_DOUBLE = Material3D.new(double_sided: true)
+
     def self.collect(draws : Enumerable(Draw3D), pool : Pool? = nil, *,
                      max_instances : Int32 = MAX_INSTANCES,
                      depth_only : Bool = false) : Array(self)

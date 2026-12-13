@@ -198,9 +198,7 @@ module Garnet::Graphics
     # chain adds about a third to the texture's GPU memory.
     def initialize(image : Image, *, mipmaps : Bool = false)
       info = ImageInfo.new(image.width, image.height, image.row_stride, image.color_space, image.alpha_mode)
-      values = image.pixels.to_a
-      bytes = Bytes.new(values.size) { |i| values[i] }
-      @resource = TextureResource.new(info, Content::MemorySource.new(bytes), RGBA8Decoder.new(info), mipmaps: mipmaps)
+      @resource = TextureResource.new(info, Content::MemorySource.new(image.bytes), RGBA8Decoder.new(info), mipmaps: mipmaps)
     end
 
     # Wraps precomputed texel levels (`TextureData`, e.g. `RGBA16F` or compressed)
@@ -246,6 +244,18 @@ module Garnet::Graphics
     # Whether renderers generate a mip chain for this texture.
     def mipmaps? : Bool
       resource.mipmaps?
+    end
+
+    # Returns a texture referencing the same source with full mipmap generation
+    # enabled (useful when binding an equirectangular skybox as a roughness-aware
+    # `SpecularEnvironment3D`). Returns `self` when mipmaps are already enabled
+    # or when backed by a GPU-only native texture source.
+    def with_mipmaps : Texture
+      return self if resource.mipmaps?
+      source = resource.source.as?(Content::Source)
+      decoder = resource.decoder
+      return self unless source && decoder
+      Texture.new(TextureResource.new(resource.info, source, decoder, mipmaps: true, layout: resource.layout))
     end
 
     def to_gpu(renderer)

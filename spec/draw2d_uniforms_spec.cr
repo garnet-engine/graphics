@@ -177,6 +177,7 @@ describe G2D::Draw2DUniforms do
     uniforms = G2D::Draw2DUniforms.new
     params = ->(effect : G2D::ImageEffect) { uniforms.params(white_material(effect: effect)) }
     floats(params.call(G2D::ToneMap.new(exposure: 2_f32, mode: G2D::ToneMap::Mode::ACES)), 0, 2).should eq([2_f32, 2_f32])
+    floats(params.call(G2D::ToneMap.new(exposure: 1.5_f32, mode: G2D::ToneMap::Mode::AGX)), 0, 2).should eq([1.5_f32, 3_f32])
     vignette = params.call(G2D::Vignette.new(intensity: 0.5, smoothness: 0.25, roundness: 0.75, color: Garnet::Color.new(0.1_f32, 0.2_f32, 0.3_f32)))
     vignette.size.should eq(Draw2DShaders::VignetteParams::SIZE)
     floats(vignette, 0, 6).should eq([0.1_f32, 0.2_f32, 0.3_f32, 0.5_f32, 0.25_f32, 0.75_f32])
