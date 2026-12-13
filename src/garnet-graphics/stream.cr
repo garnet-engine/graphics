@@ -11,6 +11,11 @@ module Garnet::Graphics
       {% unless T == UInt8 || T == UInt32 || T == Float32 %}
         {% raise "Graphics streams support UInt8, UInt32 and Float32 scalars only" %}
       {% end %}
+      if values.is_a?(Stream(T))
+        @size = values.size
+        @source = values.source
+        return
+      end
       if IO::ByteFormat::SystemEndian == IO::ByteFormat::LittleEndian && (values.is_a?(Array(T)) || values.is_a?(Slice(T)))
         @size = values.size
         raise ArgumentError.new("Invalid scalar stream extent") if @size.to_i64 * sizeof(T) > Int32::MAX
@@ -61,9 +66,12 @@ module Garnet::Graphics
     def to_a : Array(T)
       if IO::ByteFormat::SystemEndian == IO::ByteFormat::LittleEndian
         return Array(T).build(size) do |data|
-          source.open do |io|
-            io.read_fully(data.to_slice(size).to_unsafe_bytes)
-            raise IO::Error.new("Excess scalar stream content") unless io.read_byte.nil?
+          dest = data.to_slice(size).to_unsafe_bytes
+          unless (mem = source.as?(Content::MemorySource)) && mem.copy_into(dest)
+            source.open do |io|
+              io.read_fully(dest)
+              raise IO::Error.new("Excess scalar stream content") unless io.read_byte.nil?
+            end
           end
           size
         end

@@ -80,9 +80,10 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
         }
     }
     if (draw.attributes.z > 0.0) texel.rgb = texel.a > 0.0 ? texel.rgb / texel.a : float3(0.0);
-    float3 normal = dot(worldNormal, worldNormal) > 0.0
+    float3 geomNormal = dot(worldNormal, worldNormal) > 0.0
         ? (front ? 1.0 : -1.0) * normalize(worldNormal)
         : flatNormal(worldPosition);
+    float3 normal = geomNormal;
     float3 mappedEmission = draw.emission.rgb;
     float metallic = draw.physical.y;
     float roughness = draw.physical.z;
@@ -127,8 +128,9 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
     }
     float3 reflected = (light + probe) * albedo * (1.0 - metallic) * ambientOcclusion;
     if (draw.physical.x > 0.0) {
+        float probeW = 0.0;
         if (draw.reflectionOrigin.w > 0.0) {
-            float probeW = reflectionProbeWeight(worldPosition, draw.reflectionBoundsMin.xyz,
+            probeW = reflectionProbeWeight(worldPosition, draw.reflectionBoundsMin.xyz,
                 draw.reflectionBoundsMax.xyz, draw.reflectionBoundsMax.w);
             if (probeW > 0.0) {
                 reflected += ambientOcclusion * probeW * specularReflectionProbe(
@@ -136,14 +138,13 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
                     draw.reflectionBoundsMin, draw.reflectionBoundsMax, draw.reflectionOrigin,
                     textureExtent(reflectionProbeImage), draw.clusterDepthParams.w, draw.clusterParams.z);
             }
-            if (probeW < 1.0 && draw.environment[21].z > 0.0) {
-                reflected += ambientOcclusion * (1.0 - probeW) * specularEnvironment(
-                    specularImage, normal, eye, albedo, metallic, roughness,
-                    draw.environment[21].z, draw.environment[21].w);
-            }
-        } else if (draw.environment[21].z > 0.0) {
-            reflected += ambientOcclusion * specularEnvironment(specularImage, normal, eye, albedo,
-                metallic, roughness, draw.environment[21].z, draw.environment[21].w);
+        }
+        // Keep just one rough environment filter in the shader, also when
+        // fading a local probe out across its boundary.
+        if (probeW < 1.0 && draw.environment[21].z > 0.0) {
+            reflected += ambientOcclusion * (1.0 - probeW) * specularEnvironment(
+                specularImage, normal, eye, albedo, metallic, roughness,
+                draw.environment[21].z, draw.environment[21].w);
         }
     }
     float visibility = 1.0;
@@ -153,7 +154,16 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
                                          textureExtent(shadowImage));
         float depth = unpackDepth(shadowImage.SampleLevel(draw.options.z > 0.0 ? float2(q.x, 1.0 - q.y) : q.xy, 0.0).rgb);
         visibility = q.z - draw.shadow.x > depth ? 1.0 - draw.shadow.y : 1.0;
-    } else if (draw.shadow.w == 4.0 || draw.shadow.w == 5.0) {
+    } else if (draw.shadow.w == 5.0) {
+        float3 sunDir = float3(0.0, 1.0, 0.0);
+        for (int s = 0; s < int(draw.environment[0].w); s++) {
+            if (draw.environment[4 + 2 * s].w == 0.0) {
+                sunDir = normalize(draw.environment[4 + 2 * s].xyz);
+                break;
+            }
+        }
+        visibility = garnetShadowPCSS(worldPosition, geomNormal, sunDir, fragCoord.xy);
+    } else if (draw.shadow.w == 4.0) {
         visibility = cascadeShadowVisibility(worldPosition);
     } else if (directionalShadow) {
         float4 projected = mul(draw.shadowView, float4(worldPosition, 1.0));

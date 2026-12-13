@@ -42,6 +42,11 @@ module Garnet::Graphics
     # occlusion map), slope-driven cliffs and an optional wet shoreline.
     TERRAIN_SPLAT_PROGRAM = Fragment3D.new(Shaders::TerrainSplat::TERRAIN_SPLAT_FRAGMENT, Shaders::TerrainSplat::TerrainSplatParameters)
 
+    # Height-lerped 4-layer architectural splat shader: blends four 2x2 PBR
+    # atlas layers via vertex RGBA splat weights and per-layer height stored
+    # in the normal atlas alpha channel, with optional ORM and wet waterline.
+    BUILDING_SPLAT_PROGRAM = Fragment3D.new(Shaders::BuildingSplat::BUILDING_SPLAT_FRAGMENT, Shaders::BuildingSplat::BuildingSplatParameters)
+
     # Stylized water: scrolling waves, depth-based clarity and foam from the
     # scene depth, and planar reflections from the base texture.
     STYLIZED_WATER_PROGRAM = Fragment3D.new(Shaders::StylizedWater::STYLIZED_WATER_FRAGMENT, Shaders::StylizedWater::StylizedWaterParameters)
@@ -121,6 +126,43 @@ module Garnet::Graphics
       params.wet_line = !water_y.nil?
       Material3D.new(tint, atlas, sampler, Alpha3D::Opaque, 0.5_f32, false, false,
         program: TERRAIN_SPLAT_PROGRAM, parameters: ShaderParameters.new(params), casts_shadow: false, physical: phys)
+    end
+
+    # Builds a 4-layer height-lerped architectural splat material using a 2x2
+    # albedo atlas (*atlas*), optional 2x2 OpenGL normal+height atlas
+    # (*normal_height_atlas*, with height in alpha), and optional 2x2 ORM atlas
+    # (*orm_atlas*, R=AO, G=Roughness, B=Metallic). Blend weights come from the
+    # mesh's vertex colors (`RGBA` -> layers `0..3`).
+    def self.building_splat(atlas : Texture, *,
+                            normal_height_atlas : Texture? = nil,
+                            orm_atlas : Texture? = nil,
+                            normal_scale : Number = 0.95_f32,
+                            roughness : Number = 0.72_f32,
+                            tile_scale : Number = 0.5_f32,
+                            height_blend : Number = 0.22_f32,
+                            world_variation : Number = 0.08_f32,
+                            specular_strength : Number = 0.45_f32,
+                            water_y : Float32? = nil,
+                            tint : Garnet::Color = Garnet::Color::WHITE,
+                            double_sided : Bool = false,
+                            casts_shadow : Bool = true,
+                            sampler : Sampler3D = Sampler3D.trilinear(Wrap3D::Clamp, Wrap3D::Clamp, anisotropy: 4)) : Material3D
+      normal_entry = normal_height_atlas.try { |tex| MaterialMap3D.new(tex, sampler) }
+      orm_entry = orm_atlas.try { |tex| MaterialMap3D.new(tex, sampler) }
+      phys = PhysicalMaterial3D.new(0_f32, roughness,
+        metallic_roughness_map: orm_entry,
+        normal_map: normal_entry,
+        normal_scale: normal_scale)
+      params = Shaders::BuildingSplat::BuildingSplatParameters.new
+      params.tile_scale = tile_scale.to_f32
+      params.height_blend = height_blend.to_f32.clamp(0_f32, 1_f32)
+      params.world_variation = world_variation.to_f32.clamp(0_f32, 1_f32)
+      params.specular_strength = specular_strength.to_f32.clamp(0_f32, 2_f32)
+      params.water_y = water_y || 0_f32
+      params.wet_line = !water_y.nil?
+      Material3D.new(tint, atlas, sampler, Alpha3D::Opaque, 0.5_f32, false, double_sided,
+        program: BUILDING_SPLAT_PROGRAM, parameters: ShaderParameters.new(params),
+        casts_shadow: casts_shadow, physical: phys)
     end
 
     def self.stylized_water(*,

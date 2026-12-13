@@ -51,5 +51,44 @@ module Garnet::Graphics
         Garnet::Color.new((rgb[0] * scale).to_f32, (rgb[1] * scale).to_f32, (rgb[2] * scale).to_f32, 1_f32)
       end)
     end
+
+    # Builds a 6-axis hemisphere irradiance probe from *sky* (+Y), *horizon*
+    # (+X/-X/+Z/-Z) and *ground* (-Y) bounce colors scaled by *intensity*.
+    def self.hemisphere(sky : Garnet::Color, horizon : Garnet::Color, ground : Garnet::Color, *,
+                        intensity : Number = 1_f32) : self
+      scale = intensity.to_f32
+      raise ArgumentError.new("Probe intensity must be finite and nonnegative") unless scale.finite? && scale >= 0
+      h = Garnet::Color.new(horizon.red * scale, horizon.green * scale, horizon.blue * scale, 1_f32)
+      s = Garnet::Color.new(sky.red * scale, sky.green * scale, sky.blue * scale, 1_f32)
+      g = Garnet::Color.new(ground.red * scale, ground.green * scale, ground.blue * scale, 1_f32)
+      new(StaticArray[h, h, s, g, h, h])
+    end
+
+    # Returns a copy whose face radiances are multiplied by *tint* and *scale*.
+    def tinted(tint : Garnet::Color, scale : Number = 1_f32) : self
+      factor = scale.to_f32
+      raise ArgumentError.new("Probe scale must be finite and nonnegative") unless factor.finite? && factor >= 0
+      DiffuseProbe3D.new(StaticArray(Garnet::Color, 6).new do |i|
+        c = @faces[i]
+        Garnet::Color.new(
+          {c.red * tint.red * factor, 0_f32}.max,
+          {c.green * tint.green * factor, 0_f32}.max,
+          {c.blue * tint.blue * factor, 0_f32}.max,
+          1_f32,
+        )
+      end)
+    end
+
+    # Decodes an equirectangular `Texture` (downscaling oversized images for speed)
+    # and integrates its six-axis irradiance, or returns `nil` if the texture is
+    # GPU-only (not backed by a `Content::Source` and `ImageDecoder`).
+    def self.from_texture(texture : Texture, *, intensity : Number = 1_f32) : self?
+      source = texture.resource.source.as?(Content::Source)
+      decoder = texture.resource.decoder
+      return unless source && decoder
+      image = source.open { |io| decoder.decode(io) }
+      sampled = (image.width > 128 || image.height > 64) ? image.downscale(128) : image
+      from_equirectangular(sampled, intensity: intensity.to_f32)
+    end
   end
 end

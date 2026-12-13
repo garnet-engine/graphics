@@ -420,7 +420,7 @@ module Garnet::Graphics
     end
 
     def ==(other : self) : Bool
-      return true if self.same?(other)
+      return true if same?(other)
       return false unless @cached_hash == other.cached_hash
       @tint == other.tint &&
         @texture == other.texture &&

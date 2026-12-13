@@ -818,6 +818,9 @@ module Garnet::Graphics
     private def maintain_render_storage : Nil
     end
 
+    private def release_ephemeral_mesh(mesh : Mesh) : Nil
+    end
+
     private def render_scope(&)
       outermost = @__render_storage_depth == 0 && @__profile_frame_depth == 0
       profiler = frame_profiler
@@ -911,9 +914,10 @@ module Garnet::Graphics
       render_scope do
         mark = transient_targets.checkpoint
         begin
-          internal = RenderTarget.new(target.width * samples, target.height * samples, format: target.format)
+          effective_samples = effective_drawing_samples(target, samples)
+          internal = RenderTarget.new(target.width * effective_samples, target.height * effective_samples, format: target.format)
           projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / target.width, -2_f32 / target.height)
-          if samples == 1
+          if effective_samples == 1
             draws = acquire_draw_list
             begin
               append_drawing(drawing, internal, projection, draws, 1_f32, mark)
@@ -924,7 +928,7 @@ module Garnet::Graphics
               release_draw_list(draws)
             end
           else
-            result = render_drawing_pass(drawing, internal, projection, samples.to_f32, true)
+            result = render_drawing_pass(drawing, internal, projection, effective_samples.to_f32, true)
             render_into([surface_draw(result)], target, destination)
           end
           destination
@@ -940,11 +944,11 @@ module Garnet::Graphics
     # offscreen layers, effects, 3D views, surfaces, patterns, or non-scissor
     # clips, so callers can fall back to `#render`.
     def flatten_simple_2d?(drawing : Drawing, width : Int32, height : Int32) : Array(Draw)?
-      return nil unless supports_drawing_scissor? && width > 0 && height > 0
+      return unless supports_drawing_scissor? && width > 0 && height > 0
       target = RenderTarget.new(width, height)
       projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / width, -2_f32 / height)
       draws = [] of Draw
-      return nil unless flatten_simple_ops(drawing, target, projection, draws, nil)
+      return unless flatten_simple_ops(drawing, target, projection, draws, nil)
       draws
     end
 
@@ -998,15 +1002,32 @@ module Garnet::Graphics
       true
     end
 
+    # Drops 2x supersampling back to 1x when the supersampled HDR working set
+    # (up to 4 full-size RGBA16F scratch targets for 3D + post-processing chains)
+    # would exceed the active transient budget — e.g. maximized HiDPI / 4K / 5K
+    # windows where the framebuffer is already native high-DPI.
+    private def effective_drawing_samples(target : RenderTarget, samples : Int32) : Int32
+      return samples if samples <= 1
+      supersampled_w = target.width.to_i64 * samples
+      supersampled_h = target.height.to_i64 * samples
+      hdr_surface_bytes = supersampled_w * supersampled_h * ColorFormat::RGBA16F.bytes_per_pixel
+      if transient_targets.active_bytes + hdr_surface_bytes * 4_i64 > transient_targets.active_limit
+        1
+      else
+        samples
+      end
+    end
+
     private def render_content(drawing : Drawing, target : RenderTarget, samples : Int32, scratch : Bool) : Texture
       raise ArgumentError.new("Drawing samples must be 1 or 2") unless samples == 1 || samples == 2
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       begin
-        internal = RenderTarget.new(target.width * samples, target.height * samples, format: target.format)
+        effective_samples = effective_drawing_samples(target, samples)
+        internal = RenderTarget.new(target.width * effective_samples, target.height * effective_samples, format: target.format)
         projection = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32 / target.width, -2_f32 / target.height)
-        result = render_drawing_pass(drawing, internal, projection, samples.to_f32, scratch || samples > 1)
-        output = if samples == 1
+        result = render_drawing_pass(drawing, internal, projection, effective_samples.to_f32, scratch || effective_samples > 1)
+        output = if effective_samples == 1
                    result
                  elsif scratch
                    render_transient([surface_draw(result)], target)
@@ -1047,25 +1068,27 @@ module Garnet::Graphics
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       draws = acquire_draw_list
+      ephemeral = (@__ephemeral_batch_meshes ||= [] of Mesh)
+      ephemeral_mark = ephemeral.size
       profiler = @__frame_profiler
-      recording = !profiler.nil? && profiler.recording?
-      pass_started = recording ? Time.instant : nil
-      pass_alloc_start = recording ? profiler.not_nil!.push_pass_alloc : 0_i64
+      profiler = nil unless profiler.try(&.recording?)
+      pass_started = profiler ? Time.instant : nil
+      pass_alloc_start = profiler.try(&.push_pass_alloc) || 0_i64
       pass_alloc_popped = false
       begin
         append_drawing(drawing, target, projection, draws, pixel_scale, mark)
         if scratch && (passthrough = passthrough_surface_texture(draws, target))
           output = passthrough
         else
-          batched = DrawBatcher2D.batch(draws)
-          if recording
+          batched = DrawBatcher2D.batch(draws, ephemeral)
+          if profiler && pass_started
             pass_name = @__pass_hint || "2d"
             draw_count, instances, triangles = FrameProfiler.stats_for_2d(batched)
             output = scratch ? render_transient(batched, target) : render(batched, target)
-            alloc_self = profiler.not_nil!.pop_pass_alloc(pass_alloc_start)
+            alloc_self = profiler.pop_pass_alloc(pass_alloc_start)
             pass_alloc_popped = true
-            elapsed_ms = (Time.instant - pass_started.not_nil!).total_milliseconds
-            profiler.not_nil!.record_pass(RenderPassDump.new(pass_name, target.width, target.height, target.msaa,
+            elapsed_ms = (Time.instant - pass_started).total_milliseconds
+            profiler.record_pass(RenderPassDump.new(pass_name, target.width, target.height, target.msaa,
               FrameProfiler.format_name(target.format), draw_count, instances, triangles, elapsed_ms,
               allocated_bytes: alloc_self))
           else
@@ -1074,8 +1097,11 @@ module Garnet::Graphics
         end
         output
       ensure
-        if recording && !pass_alloc_popped
-          profiler.not_nil!.pop_pass_alloc(pass_alloc_start)
+        while ephemeral.size > ephemeral_mark
+          release_ephemeral_mesh(ephemeral.pop)
+        end
+        if profiler && !pass_alloc_popped
+          profiler.pop_pass_alloc(pass_alloc_start)
         end
         release_draw_list(draws)
         transient_targets.release_since(mark, keep: scratch ? output : nil)
@@ -1085,27 +1111,35 @@ module Garnet::Graphics
     private SURFACE_DRAW_TRANSFORM = Garnet::Math::Mat4.identity.translate(-1_f32, 1_f32).scale(2_f32, -2_f32)
 
     private def passthrough_surface_texture(draws : Array(Draw), target : RenderTarget) : Texture?
-      return nil unless draws.size == 1
+      return unless draws.size == 1
       draw = draws.unsafe_fetch(0)
-      return nil unless draw.mesh.positions.same?(Drawing::QUAD.positions) && draw.blend.source_over? && draw.drawing_scissor.nil?
-      return nil unless draw.transform == SURFACE_DRAW_TRANSFORM
+      return unless draw.mesh.positions.same?(Drawing::QUAD.positions) && draw.blend.source_over? && draw.drawing_scissor.nil?
+      return unless draw.transform == SURFACE_DRAW_TRANSFORM
       mat = draw.material
-      return nil unless mat.effect.nil? && mat.mask.nil? && mat.gradient.nil? && mat.tint == Garnet::Color::WHITE
+      return unless mat.effect.nil? && mat.mask.nil? && mat.gradient.nil? && mat.tint == Garnet::Color::WHITE
       region = mat.region
       tex = region.texture
-      return nil unless tex.width == target.width && tex.height == target.height &&
-                        tex.resource.info.format == target.format &&
-                        region.x == 0_f32 && region.y == 0_f32 &&
-                        region.width == tex.width.to_f32 && region.height == tex.height.to_f32
+      return unless tex.width == target.width && tex.height == target.height &&
+                    tex.resource.info.format == target.format &&
+                    region.x == 0_f32 && region.y == 0_f32 &&
+                    region.width == tex.width.to_f32 && region.height == tex.height.to_f32
       tex
     end
 
     private def collapse_segment(draws : Array(Draw), target : RenderTarget, mark : Int32)
-      batched = DrawBatcher2D.batch(draws)
-      result = render_transient(batched, target)
-      transient_targets.release_since(mark, keep: result)
-      draws.clear
-      draws << surface_draw(result)
+      ephemeral = (@__ephemeral_batch_meshes ||= [] of Mesh)
+      ephemeral_mark = ephemeral.size
+      begin
+        batched = DrawBatcher2D.batch(draws, ephemeral)
+        result = render_transient(batched, target)
+        transient_targets.release_since(mark, keep: result)
+        draws.clear
+        draws << surface_draw(result)
+      ensure
+        while ephemeral.size > ephemeral_mark
+          release_ephemeral_mesh(ephemeral.pop)
+        end
+      end
     end
 
     private def displacement_uv(vector : DisplacementVector, drawing_units : Bool, projection : Garnet::Math::Mat4, target : RenderTarget, pixel_scale : Float32) : DisplacementVector
@@ -1258,29 +1292,27 @@ module Garnet::Graphics
       frame = operation.frame
       previous_shadows = @__shared_shadow_inputs
       with_shadow_atlas_scope do
-        begin
-          if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
-            # Share one shadow atlas between the reflection pass and the main
-            # pass instead of rendering every shadow cascade twice per frame.
-            if frame.shadow || !frame.shadows.empty?
-              shared = shadow_inputs_3d(frame)
-              @__shared_shadow_inputs = {frame.shadow, frame.shadows, shared}
-            end
-            refl_count = 0
-            frame.each { |d| refl_count += 1 unless d.material.receives_planar_reflection? || d.material.alpha.translucent? }
-            refl_draws = Array(Draw3D).new(refl_count)
-            frame.each { |d| refl_draws << d unless d.material.receives_planar_reflection? || d.material.alpha.translucent? }
-            refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format, msaa: frame.target.msaa)
-            refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
-            refl_tex = with_pass_hint("reflection") { render_transient_3d(refl_frame) }
-            frame = frame.with_reflection_texture(refl_tex)
+        if (refl = frame.planar_reflection) && frame.any?(&.material.receives_planar_reflection?)
+          # Share one shadow atlas between the reflection pass and the main
+          # pass instead of rendering every shadow cascade twice per frame.
+          if frame.shadow || !frame.shadows.empty?
+            shared = shadow_inputs_3d(frame)
+            @__shared_shadow_inputs = {frame.shadow, frame.shadows, shared}
           end
-          texture = render_transient_3d(frame)
-          draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
-          collapse_segment(draws, target, mark)
-        ensure
-          @__shared_shadow_inputs = previous_shadows
+          refl_count = 0
+          frame.each { |d| refl_count += 1 unless d.material.receives_planar_reflection? || d.material.alpha.translucent? }
+          refl_draws = Array(Draw3D).new(refl_count)
+          frame.each { |d| refl_draws << d unless d.material.receives_planar_reflection? || d.material.alpha.translucent? }
+          refl_target = RenderTarget.new(refl.width, refl.height, format: frame.target.format, msaa: frame.target.msaa)
+          refl_frame = frame.reflection(refl.plane, refl_target, draws: refl_draws, clear: refl.clear || frame.clear)
+          refl_tex = with_pass_hint("reflection") { render_transient_3d(refl_frame) }
+          frame = frame.with_reflection_texture(refl_tex)
         end
+        texture = render_transient_3d(frame)
+        draws << Draw.new(operation.mesh, Material.new(TextureRegion.new(texture), Sampler.new(Filter::Linear)), projection * operation.transform)
+        collapse_segment(draws, target, mark)
+      ensure
+        @__shared_shadow_inputs = previous_shadows
       end
     end
 
