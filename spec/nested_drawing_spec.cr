@@ -139,3 +139,21 @@ it "keeps outer draws unclipped and clips nested LayerOp inside RectangleClipOp"
   renderer.recorded_draws[0].drawing_scissor.should be_nil
   renderer.recorded_draws[1].drawing_scissor.should eq(Garnet::Graphics::DrawingScissor.new(0, 50, 100, 150))
 end
+
+it "bounds scratch storage across many separately clipped masked controls" do
+  renderer = ScissorDrawingRenderer.new
+  bytes = 64_i64 * 64 * 4
+  renderer.transient_active_limit = 5 * bytes
+  quad = nested_clips(0)
+  masked = Garnet::Graphics::LayerOp.new(quad, 1_f32, quad)
+  content = Garnet::Graphics::Drawing.adopt([masked.as(Garnet::Graphics::DrawingOp)])
+  siblings = Array(Garnet::Graphics::DrawingOp).new(32) do |i|
+    Garnet::Graphics::RectangleClipOp.new(content, Garnet::Graphics::RectangleClip.new(8_f32, 8_f32),
+      Garnet::Math::Mat4.identity.translate((i % 8) * 8_f32, (i // 8) * 8_f32))
+  end
+  drawing = Garnet::Graphics::Drawing.adopt(siblings)
+  renderer.render(drawing, Garnet::Graphics::RenderTarget.new(64, 64), samples: 1)
+  renderer.transient_active_bytes.should eq(0)
+  renderer.transient_peak_active_bytes.should be <= 5 * bytes
+  renderer.transient_reuses.should be > 30
+end

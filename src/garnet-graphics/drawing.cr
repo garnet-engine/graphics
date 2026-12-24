@@ -1212,6 +1212,16 @@ module Garnet::Graphics
         backdrop_stack.pop
         release_draw_list(local)
       end
+
+      # A scissored child can leave a full-size mask result referenced by
+      # its parent until the entire frame is submitted. Fold siblings into
+      # one surface under pressure, after applying their individual clips.
+      # Never consume draws or textures belonging to an enclosing pass.
+      pool = transient_targets
+      if pool.checkpoint - mark >= 2 && pool.active_bytes >= pool.active_limit // 3
+        bytes = target.width.to_i64 * target.height * target.format.bytes_per_pixel
+        collapse_segment(draws, target, mark) if bytes <= pool.active_limit - pool.active_bytes
+      end
     end
 
     # Each operation kind with temporaries of its own is appended out of line:

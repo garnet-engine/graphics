@@ -248,6 +248,9 @@ Composition intermediates use renderer-owned scoped scratch targets. Published
 render results remain distinct immutable versions and are never returned to the
 scratch pool. Ordered segments retire their intermediate inputs after submission,
 so a long list of isolated siblings does not retain all its scratch images at once.
+For lists of clipped masks, the renderer also composites accumulated
+siblings under memory pressure. It applies each scissor before combining
+the draws and releases only intermediates owned by that pass.
 
 `transient_idle_budget` defaults to 128 MiB, while `transient_active_limit`
 defaults to 512 MiB. Set either in bytes on the renderer. The idle budget trims
