@@ -432,6 +432,7 @@ module Garnet::Graphics
         @double_sided == other.double_sided? &&
         @casts_shadow == other.casts_shadow? &&
         @program == other.program &&
+        @vertex == other.vertex &&
         @physical == other.physical &&
         @parameters == other.parameters &&
         @outline_pixels == other.outline_pixels &&
@@ -456,6 +457,7 @@ module Garnet::Graphics
       hasher = @double_sided.hash(hasher)
       hasher = @casts_shadow.hash(hasher)
       hasher = @program.hash(hasher)
+      hasher = @vertex.hash(hasher)
       hasher = @physical.hash(hasher)
       hasher = @parameters.hash(hasher)
       hasher = @outline_pixels.hash(hasher)
@@ -986,6 +988,9 @@ module Garnet::Graphics
     end
 
     def intersects_clip?(view_projection : Garnet::Math::Mat4) : Bool
+      # A custom shader can move the entire mesh into the clip volume.
+      # Without a displacement bound, only the GPU can safely reject it.
+      return true if material.vertex
       object_clip = view_projection * transform
       if pose = skin
         pose.intersects_clip?(mesh.bounds, object_clip)

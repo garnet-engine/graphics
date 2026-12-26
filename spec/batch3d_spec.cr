@@ -136,3 +136,83 @@ describe G::Edges3D do
     last.map(&.draw.material).should eq([shell, glass])
   end
 end
+
+describe "Custom vertex programs across mesh passes" do
+  it "separates programs and parameters in color and depth batches while retaining stock depth instancing" do
+    entry = G::Shaders::Mesh3D::MESH3D_VERTEX
+    first = G::Vertex3D.new(entry, G::Shaders::StylizedLit::StylizedLitParameters)
+    second = G::Vertex3D.new(entry, G::Shaders::StylizedLit::StylizedLitParameters)
+    a = G::Material3D.new(vertex: first)
+    b = G::Material3D.new(vertex: second)
+    plane = G::Mesh3D::PLANE
+    block = G::Shaders::StylizedLit::StylizedLitParameters.new
+    block.specular_strength = 0.5_f32
+    variant = G::Material3D.new(vertex: first, parameters: G::ShaderParameters.new(block))
+    draws = [a, b, a, variant, G::Material3D.new, G::Material3D.new(unlit: true)].map do |material|
+      G::Draw3D.new(plane, material: material)
+    end
+    G::DrawBatch3D.collect(draws).map(&.size).should eq([2, 1, 1, 1, 1])
+    G::DrawBatch3D.collect(draws, depth_only: true).map(&.size).should eq([2, 1, 1, 2])
+  end
+
+  it "keeps distinct secondary UV streams apart when a vertex shader reads them" do
+    vertex = G::Vertex3D.new(G::Shaders::Mesh3D::MESH3D_VERTEX)
+    material = G::Material3D.new(vertex: vertex)
+    plane = G::Mesh3D::PLANE
+    draws = [0_f32, 1_f32].map do |value|
+      coords = G::Stream(Float32).new(Array(Float32).new(8, value))
+      mesh = G::Mesh3D.new(plane.positions, plane.indices, uvs: plane.uvs, extra_uvs: [coords])
+      G::Draw3D.new(mesh, material: material)
+    end
+    G::DrawBatch3D.collect(draws).size.should eq(2)
+    G::DrawBatch3D.collect(draws, depth_only: true).size.should eq(2)
+  end
+
+  it "keeps animated shadow views independent across cameras and atlas tiles" do
+    vertex = G::Vertex3D.new(G::Shaders::Mesh3D::MESH3D_VERTEX)
+    target = G::RenderTarget.new(8, 8)
+    caster = G::Draw3D.new(G::Mesh3D::PLANE, material: G::Material3D.new(vertex: vertex))
+    eye = Garnet::Math::Vec3.new(1_f32, 0_f32, 0_f32)
+    view = G::Frame3D.new([caster], at(0), target, environment: G::Environment3D.new(time: 5_f32), eye: eye)
+    other = G::Frame3D.new([caster], at(1), target, environment: G::Environment3D.new(time: 9_f32))
+    shadow = G::Shadow3D.cascaded([at(0), at(1)], target, [caster])
+    first = shadow.for_view(view)
+    second = shadow.for_view(other)
+    first.frames.map(&.view_projection).should eq([at(0), at(1)])
+    first.frames.each do |face|
+      face.eye.should eq(view.eye)
+      face.environment.should be(view.environment)
+    end
+    second.frames.first.environment.should be(other.environment)
+    shadow.frames.first.environment.should be(G::Environment3D::DEFAULT)
+    fixed = G::Shadow3D.adopt(at(0), target, [G::Draw3D.new(G::Mesh3D::PLANE)])
+    fixed.for_view(view).should be(fixed)
+  end
+
+  it "keeps vertex parameters and the camera clock through auxiliary passes" do
+    vertex = G::Vertex3D.new(G::Shaders::Mesh3D::MESH3D_VERTEX, G::Shaders::StylizedLit::StylizedLitParameters)
+    material = G::Material3D.new(vertex: vertex)
+    draw = G::Draw3D.new(G::Mesh3D::PLANE, material: material, highlighted: true, previous_transform: at(2))
+    environment = G::Environment3D.new(time: 4.5_f32)
+    eye = Garnet::Math::Vec3.new(1_f32, 2_f32, 3_f32)
+    frame = G::Frame3D.new([draw], at(0), G::RenderTarget.new(8, 8), environment: environment, eye: eye,
+      outline: G::Outline3D.new(Garnet::Color::WHITE))
+    mask = frame.outline_mask || fail "Expected a silhouette pass"
+    {mask, frame.depth_frame, frame.normal_roughness_frame, frame.velocity_frame}.each do |pass|
+      pass.environment.should be(environment)
+      pass.eye.should eq(eye)
+      pass.first.material.vertex.should be(vertex)
+      pass.first.material.parameters.should eq(material.parameters)
+      pass.first.previous_transform.should eq(at(2))
+    end
+  end
+
+  it "retains displaced casters outside the undeformed clip bounds" do
+    vertex = G::Vertex3D.new(G::Shaders::Mesh3D::MESH3D_VERTEX)
+    plane = G::Mesh3D::PLANE
+    displaced = G::Draw3D.new(plane, at(20), material: G::Material3D.new(vertex: vertex))
+    static = G::Draw3D.new(plane, at(20))
+    shadow = G::Shadow3D.new(at(0), G::RenderTarget.new(8, 8), [static, displaced])
+    shadow.frames.first.to_a.should eq([displaced])
+  end
+end

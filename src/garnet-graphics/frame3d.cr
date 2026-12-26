@@ -131,7 +131,7 @@ module Garnet::Graphics
       (@more ||= Array(Garnet::Math::Mat4).new(4)) << transform
     end
 
-    alias Key = Tuple(Material3D, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
+    alias Key = Tuple(Material3D, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
 
     # Groups opaque draws that share a mesh and material into instanced
     # batches, wherever they appear among the other opaque draws: with depth
@@ -159,7 +159,10 @@ module Garnet::Graphics
         elsif draw.skin || draw.surface || draw.morph_weights || draw.previous_transform
           groups << (pool ? pool.take(draw) : new(draw))
         else
-          key = depth_only && !draw.material.alpha.cutout? ? depth_key(draw) : key(draw)
+          # A custom vertex program can read the material block and every
+          # vertex stream, even with a stock depth fragment.
+          minimal = depth_only && !draw.material.alpha.cutout? && !draw.material.vertex
+          key = minimal ? depth_key(draw) : key(draw)
           group = open[key]?
           if group && group.size < max_instances
             group.add(draw.transform)
@@ -183,14 +186,14 @@ module Garnet::Graphics
     private def self.depth_key(draw : Draw3D) : Key
       mesh = draw.mesh
       material = draw.material.double_sided? ? DEPTH_OPAQUE_DOUBLE : DEPTH_OPAQUE_SINGLE
-      {material, mesh.positions.object_id, mesh.indices.object_id, 0_u64, 0_u64, 0_u64, 0_u64}
+      {material, mesh.positions.object_id, mesh.indices.object_id, 0_u64, 0_u64, 0_u64, 0_u64, 0_u64}
     end
 
     private def self.key(draw : Draw3D) : Key
       mesh = draw.mesh
       {draw.material, mesh.positions.object_id, mesh.indices.object_id, mesh.normals.try(&.object_id) || 0_u64,
        mesh.uvs.try(&.object_id) || 0_u64, mesh.colors.try(&.object_id) || 0_u64,
-       mesh.tangents.try(&.object_id) || 0_u64}
+       mesh.tangents.try(&.object_id) || 0_u64, mesh.extra_uvs.empty? ? 0_u64 : mesh.extra_uvs.object_id}
     end
   end
 
@@ -213,6 +216,8 @@ module Garnet::Graphics
     getter? filtered : Bool
     MAX_CASCADES = 3
     @casters : Array(Draw3D)
+    getter? vertex_casters : Bool
+    protected property vertex_view : Tuple(Environment3D, V)?
     @cascades : Array(Garnet::Math::Mat4)
     @cascade_splits : Array(Float32)
     @cascade_blend : Float32
@@ -243,6 +248,7 @@ module Garnet::Graphics
         end
       end
       @casters = filter_casters(casters)
+      @vertex_casters = @casters.any?(&.material.vertex)
     end
 
     private def filter_casters(casters : Enumerable(Draw3D)) : Array(Draw3D)
@@ -264,6 +270,7 @@ module Garnet::Graphics
         raise ArgumentError.new("Invalid directional shadow view, bias, or strength")
       end
       @point = nil
+      @vertex_casters = @casters.any?(&.material.vertex)
       @cascades = EMPTY_MATS
       @cascade_splits = EMPTY_SPLITS
       @cascade_blend = 0.15_f32
@@ -466,6 +473,15 @@ module Garnet::Graphics
       end
     end
 
+    # Reuse the immutable caster list and light matrices, but never store
+    # one camera's clock and eye on a shadow shared by several views.
+    def for_view(view : Frame3D) : self
+      return self unless vertex_casters?
+      copy = dup
+      copy.vertex_view = {view.environment, view.eye}
+      copy
+    end
+
     def frames : Array(Frame3D)
       if point = @point
         projection = M.perspective((::Math::PI / 2).to_f32, 1_f32, point.near, point.range)
@@ -492,7 +508,9 @@ module Garnet::Graphics
           visible = list
         end
       end
-      Frame3D.adopt(visible || @casters, projection, target, Garnet::Color::WHITE, output: Output3D::Depth)
+      environment, eye = @vertex_view || {Environment3D::DEFAULT, V.new}
+      Frame3D.adopt(visible || @casters, projection, target, Garnet::Color::WHITE, output: Output3D::Depth,
+        environment: environment, eye: eye)
     end
   end
 
@@ -935,7 +953,8 @@ module Garnet::Graphics
       replaced = @draws.map do |draw|
         if draw.material.receives_planar_reflection?
           Draw3D.new(draw.mesh, draw.transform, material: draw.material.with_texture(texture),
-            surface: draw.surface, skin: draw.skin, highlighted: draw.highlighted?)
+            surface: draw.surface, skin: draw.skin, highlighted: draw.highlighted?,
+            previous_transform: draw.previous_transform, morph_weights: draw.morph_weights)
         else
           draw
         end
@@ -955,10 +974,14 @@ module Garnet::Graphics
         value = draw.highlighted? ? 1_f32 : 0_f32
         tint = Garnet::Color.new(value, value, value, style.tint.alpha)
         material = Material3D.new(tint, style.texture, style.sampler, style.alpha, style.cutoff, true,
-          style.double_sided?, style.region, outline_pixels: style.outline_pixels, outline_distance: style.outline_distance)
-        Draw3D.new(draw.mesh, draw.transform, material: material, surface: draw.surface, skin: draw.skin)
+          style.double_sided?, style.region, outline_pixels: style.outline_pixels, outline_distance: style.outline_distance,
+          vertex: style.vertex, parameters: style.vertex.try { |stage| style.parameters if stage.parameter_size > 0 },
+          uv_set: style.uv_set)
+        Draw3D.new(draw.mesh, draw.transform, material: material, surface: draw.surface, skin: draw.skin,
+          previous_transform: draw.previous_transform, morph_weights: draw.morph_weights)
       end
-      self.class.new(mask, view_projection, target, output: Output3D::Mask, outline_scale: outline_scale)
+      self.class.new(mask, view_projection, target, output: Output3D::Mask, outline_scale: outline_scale,
+        environment: environment, eye: eye, clip_plane: clip_plane, flip_cull: flip_cull?)
     end
 
     # Previous frame's view-projection matrix for per-pixel velocity/TAA/motion blur.
@@ -1005,7 +1028,7 @@ module Garnet::Graphics
                  list
                end
       self.class.adopt(opaque, view_projection, target, Garnet::Color::WHITE, output: Output3D::Depth,
-        outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+        environment: environment, eye: eye, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
     end
 
     # Builds a screen-space velocity pass (`Output3D::Velocity`) encoding per-pixel
@@ -1018,7 +1041,7 @@ module Garnet::Graphics
                  @draws.reject(&.material.alpha.translucent?)
                end
       frame = self.class.adopt(opaque, view_projection, target, Garnet::Color.new(0_f32, 0_f32, 0_f32, 0_f32),
-        output: Output3D::Velocity, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+        output: Output3D::Velocity, environment: environment, eye: eye, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
       frame.previous_view_projection = @previous_view_projection || view_projection
       frame
     end
@@ -1032,7 +1055,7 @@ module Garnet::Graphics
                  @draws.reject(&.material.alpha.translucent?)
                end
       self.class.adopt(opaque, view_projection, target, Garnet::Color.new(0.5_f32, 0.5_f32, 1_f32, 1_f32),
-        output: Output3D::NormalRoughness, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+        output: Output3D::NormalRoughness, environment: environment, eye: eye, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
     end
   end
 end

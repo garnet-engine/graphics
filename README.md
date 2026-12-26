@@ -587,6 +587,25 @@ profiler's. Read the latest frame with `latest_frame`, `each_latest_pass`,
 `latest_cpu_milliseconds` and `latest_gpu_milliseconds`, which don't
 allocate; `latest` builds a `FrameDump` copy on demand.
 
+### Custom vertex programs
+
+Set `Material3D#vertex` to a `Vertex3D` that returns the standard mesh
+varyings. A material can share a parameter block between its vertex and
+fragment stages. Reuse the same program object on instances that should
+batch together. A different vertex program, parameter value or vertex
+stream can change the geometry even when the fragment color is identical.
+
+The frame builder carries the camera eye and environment time into depth,
+normal, velocity and silhouette frames. Shadow faces use their light
+projection with the parent camera's eye and clock when a caster has a
+custom vertex program. Each backend still has to bind the vertex stage
+and its parameters for those passes.
+
+`Draw3D#intersects_clip?` keeps draws with custom vertex programs because
+the original bounds may no longer contain the rendered mesh. This can
+increase draw counts. The stored mesh bounds and physics shapes stay
+unchanged.
+
 ### Custom fragment programs
 
 A custom `Fragment3D` replaces a material's fragment stage and keeps its
