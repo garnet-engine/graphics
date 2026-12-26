@@ -114,6 +114,7 @@ module Garnet::Graphics
     getter diffuse_probe : DiffuseProbe3D?
     getter specular_environment : SpecularEnvironment3D?
     getter time : Float32
+    protected setter previous_time : Float32?
     getter wind_direction : Garnet::Math::Vec3
     getter wind_strength : Float32
     getter interactor : Garnet::Math::Vec3
@@ -238,7 +239,16 @@ module Garnet::Graphics
       values
     end
 
-    # Shared float4 layout for the three native backends.
+    # Give a velocity pass its own clock sample without mutating the color
+    # frame's environment or copying its immutable light list.
+    def with_previous_time(value : Float32) : self
+      raise ArgumentError.new("Expected finite previous scene time") unless value.finite?
+      copy = dup
+      copy.previous_time = value
+      copy
+    end
+
+    # Shared float4 layout for the native backends.
     def uniforms(eye : Garnet::Math::Vec3) : Array(Float32)
       fog = @fog
       coefficients = Array(Float32).new(92, 0_f32)
@@ -286,6 +296,9 @@ module Garnet::Graphics
         coefficients[89] = toward.y
         coefficients[90] = toward.z
       end
+      # environment[22].xyz carries the fog direction. Its spare w lane
+      # keeps the prior animation sample without changing the mesh ABI.
+      coefficients[91] = @previous_time || time
       coefficients
     end
   end
