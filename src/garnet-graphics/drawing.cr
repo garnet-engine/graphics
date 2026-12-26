@@ -525,7 +525,9 @@ module Garnet::Graphics
 
     private def render_shadow_3d(shadow : Shadow3D) : Texture
       with_pass_hint("shadow") do
-        if shadow.cascaded? || shadow.point?
+        # The direct atlas path caches static caster geometry and has no
+        # per-view uniforms. Animated casters need complete face frames.
+        if !shadow.vertex_casters? && (shadow.cascaded? || shadow.point?)
           tile = shadow.target
           cols, rows = shadow.cascaded? ? {shadow.cascade_count, 1} : {3, 2}
           if direct = render_shadow_atlas_direct_3d(shadow, tile, cols, rows)
@@ -590,14 +592,14 @@ module Garnet::Graphics
       if shadows.empty?
         if settings = frame.shadow
           cascades = settings.cascaded? ? settings.cascade_uniforms : EMPTY_CASCADES
-          return {render_shadow_3d(settings), EMPTY_SHADOW_FIELDS, cascades}
+          return {render_shadow_3d(settings.for_view(frame)), EMPTY_SHADOW_FIELDS, cascades}
         end
         return {Drawing.white, EMPTY_SHADOW_FIELDS, EMPTY_CASCADES}
       end
       fields = Array(Float32).new(Environment3D::UNIFORM_MAX_LIGHTS * 24, 0_f32)
       cascades = EMPTY_CASCADES
 
-      maps = shadows.map { |bound| {bound, render_shadow_3d(bound.settings)} }
+      maps = shadows.map { |bound| {bound, render_shadow_3d(bound.settings.for_view(frame))} }
       if local_atlas = frame.local_shadow_atlas
         return pack_local_shadow_atlas(local_atlas, maps, fields)
       end
