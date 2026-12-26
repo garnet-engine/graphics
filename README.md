@@ -812,6 +812,21 @@ lights (`ClusterGrid3D` bins them via CPU fallback or `shaders/cluster_cull.slan
 tiles, and `DrawBatch3D.collect(..., max_instances:)` + `#pack_instance_matrices`
 lifts instancing up to 4,096 instances per storage-buffer draw.
 
+## Animation time in velocity passes
+
+Vertex programs can sample the current animation time with `garnetTime()`
+and the prior time with `draw.environment[22].w`. The previous time uses
+the spare component beside the fog direction. The uniform block size and
+all existing field offsets are unchanged.
+
+TAA and motion blur share one velocity pass and save the camera and
+`Environment3D#time` together. On the first frame both time samples match.
+Call `renderer.reset_taa_history` after a camera cut or discontinuous seek.
+History is shared by views of the same render dimensions and format on a
+renderer. Set `Frame3D#previous_time` and `#previous_view_projection` for
+explicit motion samples. For standalone velocity renders, use
+`frame.velocity_frame(previous_time: last_time)`.
+
 ## Phase 3 Graphics & Rendering (GI, TAA/Upscaling, LOD/Occlusion, 2D Lighting, Meshlets, VSM, Ray Tracing)
 
 - **Global Illumination & SSR:** `SH9` L2 spherical harmonics, `ProbeVolume3D` (`garnet-probe-volume-v1`) with trilinear irradiance/sky-visibility interpolation, box-projected `ReflectionProbe3D` / `ReflectionProbeSet3D`, `LightmapBaker` using `Mesh3D#uv_set(1)` + `BakeBvh` shadow/bounce rays + bilateral denoise, and `SSR3D` (`Frame3D#ssr`).

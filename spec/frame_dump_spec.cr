@@ -5,6 +5,7 @@ require "../src/garnet-graphics"
 private class FakeProfilingRenderer
   include Garnet::Graphics::DrawingRenderer
 
+  getter velocity_times = [] of Tuple(Float32, Float32)
   getter fake_timings = Garnet::Graphics::GPUTimings.new
 
   def gpu_timings : Garnet::Graphics::GPUTimings?
@@ -25,6 +26,9 @@ private class FakeProfilingRenderer
   end
 
   private def render_scene_3d(frame : Garnet::Graphics::Frame3D) : Garnet::Graphics::Texture
+    if frame.output.velocity?
+      @velocity_times << {frame.environment.time, frame.environment.uniforms(frame.eye)[91]}
+    end
     Garnet::Graphics::Texture.new(Garnet::Graphics::Image.new(frame.target.width, frame.target.height, Bytes.new(frame.target.width * frame.target.height * 4, 0_u8)))
   end
 
@@ -181,5 +185,36 @@ describe Garnet::Graphics::FrameProfiler do
     profiler.frames.should eq(1010_u64)
     triangles.should eq(1010_i64 * 10)
     gpu_total.should be_close(1010 * 1.75, 1e-6)
+  end
+end
+
+private alias ClockG = Garnet::Graphics
+
+describe "velocity clock history" do
+  it "carries an explicit clock through scaled and jittered frames without changing the original environment" do
+    camera = Garnet::Math::Mat4.identity
+    target = ClockG::RenderTarget.new(16, 16)
+    frame = ClockG::Frame3D.new([] of ClockG::Draw3D, camera, target, environment: ClockG::Environment3D.new(time: 2_f32))
+    frame.previous_time = 0_f32
+    copy = frame.with_target(ClockG::RenderTarget.new(8, 8)).with_view_projection(camera)
+    velocity = copy.velocity_frame
+    velocity.environment.uniforms(frame.eye)[91].should eq(0_f32)
+    velocity.environment.scene_uniforms[0].should eq(2_f32)
+    frame.environment.uniforms(frame.eye)[91].should eq(2_f32)
+    expect_raises(ArgumentError) { frame.velocity_frame(previous_time: Float32::NAN) }
+  end
+
+  it "pairs clocks for TAA and standalone motion blur and resets on camera cuts" do
+    renderer = FakeProfilingRenderer.new
+    target = ClockG::RenderTarget.new(16, 16)
+    [2_f32, 3_f32, 4_f32, 5_f32, 6_f32].each_with_index do |time, index|
+      frame = ClockG::Frame3D.new([] of ClockG::Draw3D, Garnet::Math::Mat4.identity, target,
+        environment: ClockG::Environment3D.new(time: time))
+      frame.taa = ClockG::TAA3D.new if index < 2
+      frame.motion_blur = ClockG::MotionBlur3D.new(0.5_f32) if index > 0
+      renderer.reset_taa_history if index == 4
+      renderer.render(frame)
+    end
+    renderer.velocity_times.should eq([{2_f32, 2_f32}, {3_f32, 2_f32}, {4_f32, 3_f32}, {5_f32, 4_f32}, {6_f32, 6_f32}])
   end
 end

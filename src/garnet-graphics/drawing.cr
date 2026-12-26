@@ -371,6 +371,7 @@ module Garnet::Graphics
       getter targets : Tuple(RenderTarget, RenderTarget)
       property texture : Texture? = nil
       property previous_vp : Garnet::Math::Mat4? = nil
+      property previous_time : Float32? = nil
       property parity : Int32 = 0
 
       def initialize(width : Int32, height : Int32, format : ColorFormat)
@@ -390,7 +391,7 @@ module Garnet::Graphics
     @__taa_history : Hash(Tuple(Int32, Int32, ColorFormat), TAAHistorySlot)?
     @__taa_frame_index : UInt64 = 0_u64
 
-    # Clears any retained per-renderer TAA temporal history textures and jitter index.
+    # Clear the TAA textures, jitter index and velocity history after a camera cut.
     def reset_taa_history : Nil
       @__taa_history.try(&.clear)
       @__taa_frame_index = 0_u64
@@ -432,9 +433,9 @@ module Garnet::Graphics
       work_frame.with_view_projection(vp)
     end
 
-    private def render_velocity_3d(work_frame : Frame3D, previous_vp : Garnet::Math::Mat4?) : Texture
-      vel_frame = work_frame.velocity_frame
-      vel_frame.previous_view_projection = work_frame.previous_view_projection || previous_vp || work_frame.view_projection
+    private def render_velocity_3d(work_frame : Frame3D, slot : TAAHistorySlot) : Texture
+      vel_frame = work_frame.velocity_frame(previous_time: work_frame.previous_time || slot.previous_time)
+      vel_frame.previous_view_projection = work_frame.previous_view_projection || slot.previous_vp || work_frame.view_projection
       render_transient_3d(vel_frame)
     end
 
@@ -457,18 +458,22 @@ module Garnet::Graphics
         current = final_step ? render([effect_draw(current, pass)], frame.target) : render_transient([effect_draw(current, pass)], work_frame.target)
       end
 
-      velocity_tex = nil.as(Texture?)
-      if taa
+      if taa || (motion_blur && motion_blur.intensity > 0_f32)
         slot = taa_slot(work_frame.target)
-        velocity_tex = render_velocity_3d(work_frame, slot.previous_vp)
-        current = apply_taa_pass(slot, current, taa, velocity_tex, work_frame.view_projection)
-      end
-
-      if motion_blur && motion_blur.intensity > 0_f32
-        vel = velocity_tex || render_velocity_3d(work_frame, nil)
-        pass = MotionBlurPass.new(vel, motion_blur)
-        final_step = !upscaler && !scratch
-        current = final_step ? render([effect_draw(current, pass)], frame.target) : render_transient([effect_draw(current, pass)], work_frame.target)
+        velocity = render_velocity_3d(work_frame, slot)
+        if taa
+          current = apply_taa_pass(slot, current, taa, velocity)
+        else
+          # Blur alone advances the clock without producing a new TAA image.
+          slot.texture = nil
+        end
+        if motion_blur && motion_blur.intensity > 0_f32
+          pass = MotionBlurPass.new(velocity, motion_blur)
+          final_step = !upscaler && !scratch
+          current = final_step ? render([effect_draw(current, pass)], frame.target) : render_transient([effect_draw(current, pass)], work_frame.target)
+        end
+        slot.previous_vp = work_frame.view_projection
+        slot.previous_time = work_frame.environment.time
       end
 
       if upscaler
@@ -480,7 +485,7 @@ module Garnet::Graphics
     end
 
     private def apply_taa_pass(slot : TAAHistorySlot, current : Texture, taa : TAA3D,
-                               velocity : Texture, current_vp : Garnet::Math::Mat4) : Texture
+                               velocity : Texture) : Texture
       write_target = slot.next_target
       resolved = if prev_tex = slot.texture
                    render([effect_draw(current, TAAPass.new(prev_tex, taa, velocity: velocity))], write_target)
@@ -488,7 +493,6 @@ module Garnet::Graphics
                    render([surface_draw(current)], write_target)
                  end
       slot.texture = resolved
-      slot.previous_vp = current_vp
       resolved
     end
 

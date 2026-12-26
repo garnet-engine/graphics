@@ -879,6 +879,7 @@ module Garnet::Graphics
 
     private def copy_post_state_to(other : Frame3D) : Nil
       other.previous_view_projection = @previous_view_projection
+      other.previous_time = @previous_time
       other.probe_volume = @probe_volume
       other.reflection_probe = @reflection_probe
       other.reflection_probes = @reflection_probes
@@ -986,6 +987,8 @@ module Garnet::Graphics
 
     # Previous frame's view-projection matrix for per-pixel velocity/TAA/motion blur.
     property previous_view_projection : Garnet::Math::Mat4? = nil
+    # Explicit prior animation clock for custom velocity passes or seeks.
+    property previous_time : Float32? = nil
     # Optional 3D SH9 irradiance probe volume for indirect lighting.
     property probe_volume : ProbeVolume3D? = nil
     # Optional single local box-projected reflection probe bound for GPU specular sampling.
@@ -1034,15 +1037,18 @@ module Garnet::Graphics
     # Builds a screen-space velocity pass (`Output3D::Velocity`) encoding per-pixel
     # UV motion `(du, dv)` from `#previous_view_projection` and each draw's
     # `Draw3D#previous_transform` into a linear `RG16F` or `RGBA16F` target.
-    def velocity_frame(target : RenderTarget = RenderTarget.new(@target.width, @target.height, format: ColorFormat::RG16F)) : self
+    def velocity_frame(target : RenderTarget = RenderTarget.new(@target.width, @target.height, format: ColorFormat::RG16F), *,
+                       previous_time : Float32? = @previous_time) : self
       opaque = if @draws.none?(&.material.alpha.translucent?)
                  @draws
                else
                  @draws.reject(&.material.alpha.translucent?)
                end
+      velocity_env = previous_time ? environment.with_previous_time(previous_time) : environment
       frame = self.class.adopt(opaque, view_projection, target, Garnet::Color.new(0_f32, 0_f32, 0_f32, 0_f32),
-        output: Output3D::Velocity, environment: environment, eye: eye, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
+        output: Output3D::Velocity, environment: velocity_env, eye: eye, outline_scale: 0_f32, clip_plane: clip_plane, flip_cull: flip_cull?)
       frame.previous_view_projection = @previous_view_projection || view_projection
+      frame.previous_time = previous_time
       frame
     end
 
