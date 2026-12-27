@@ -218,3 +218,34 @@ describe "velocity clock history" do
     renderer.velocity_times.should eq([{2_f32, 2_f32}, {3_f32, 2_f32}, {4_f32, 3_f32}, {5_f32, 4_f32}, {6_f32, 6_f32}])
   end
 end
+
+describe Garnet::Graphics::FrameProfiler do
+  it "attributes a labelled color view inside the editor separately from its container and auxiliary passes" do
+    renderer = FakeProfilingRenderer.new
+    renderer.frame_profiler.enabled = true
+    name = "material.preview.17"
+    renderer.fake_timings.publish([
+      Garnet::Graphics::GPUPassTiming.new(name, 0.25),
+      Garnet::Graphics::GPUPassTiming.new("editor.ui", 1.75),
+    ])
+    target = Garnet::Graphics::RenderTarget.new(64, 64)
+    frame = Garnet::Graphics::Frame3D.new([Garnet::Graphics::Draw3D.new(Garnet::Graphics::Mesh3D::PLANE)],
+      Garnet::Math::Mat4.identity, target)
+    Garnet::Graphics::FrameProfiler.pass_name_for_3d(frame, "editor.ui").should eq("editor.ui")
+    expect_raises(ArgumentError, /blank/) { frame.profile_label = "  " }
+    expect_raises(ArgumentError, /color frame/) { frame.depth_frame.profile_label = name }
+    frame.profile_label = name
+    frame.depth_frame.profile_label.should be_nil
+    frame.velocity_frame.profile_label.should be_nil
+    frame.normal_roughness_frame.profile_label.should be_nil
+    view = frame.with_target(target).with_view_projection(frame.view_projection)
+    drawing = Garnet::Graphics::Drawing.record do |canvas|
+      canvas.draw_view(view, Garnet::Math::Rect.new(0_f32, 0_f32, 64_f32, 64_f32))
+    end
+    renderer.with_pass_hint("editor.ui") { renderer.render(drawing, target, samples: 1) }
+    passes = renderer.frame_profiler.latest.should_not(be_nil).passes
+    passes.map(&.name).should eq([name, "editor.ui"])
+    passes.map(&.gpu_milliseconds).should eq([0.25, 1.75])
+    passes.first.triangles.should eq(2)
+  end
+end

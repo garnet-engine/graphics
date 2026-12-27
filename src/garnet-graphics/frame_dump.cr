@@ -370,6 +370,9 @@ module Garnet::Graphics
     end
 
     def self.pass_name_for_3d(frame : Frame3D, hint : String? = nil) : String
+      if label = frame.profile_label
+        return label
+      end
       return hint if hint
       case frame.output
       when Output3D::Depth then "depth"
@@ -383,14 +386,15 @@ module Garnet::Graphics
     # `edges`) that only GPU timestamps reported, so the total matches
     # `GPUTimings#total_milliseconds`. Returns that total, or `nil`.
     private def merge_gpu_timings(passes : Array(RenderPassDump), timings : GPUTimings?) : Float64?
-      return if timings.nil? || timings.latest.empty?
-      reported = timings.latest
+      return unless timings
+      _, reported = timings.snapshot
+      return if reported.empty?
       matched = @gpu_matched
       matched.clear
       reported.size.times { matched << false }
       match_reported_passes(passes, reported, matched)
       append_unmatched_gpu_passes(passes, reported, matched)
-      timings.total_milliseconds
+      reported.sum(&.milliseconds)
     end
 
     private def match_reported_passes(passes : Array(RenderPassDump), reported : Array(GPUPassTiming),

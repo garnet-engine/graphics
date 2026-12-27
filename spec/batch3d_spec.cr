@@ -216,3 +216,16 @@ describe "Custom vertex programs across mesh passes" do
     shadow.frames.first.to_a.should eq([displaced])
   end
 end
+
+describe G::GPUTimings do
+  it "pairs each completed frame number with its passes across later publications and clears" do
+    timings = G::GPUTimings.new
+    timings.publish([G::GPUPassTiming.new("material.preview.17", 0.5)])
+    number, passes = timings.snapshot
+    timings.publish([G::GPUPassTiming.new("scene", 1.0)])
+    timings.clear
+    number.should eq(1_u64)
+    passes.map(&.name).should eq(["material.preview.17"])
+    timings.snapshot.should eq({2_u64, [] of G::GPUPassTiming})
+  end
+end
