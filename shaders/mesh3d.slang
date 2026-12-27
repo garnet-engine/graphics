@@ -33,6 +33,9 @@ float4 debugViewColor(int view, float3 albedo, float3 normal, float3 worldPositi
         float near = exp(-length(worldPosition - draw.environment[2].xyz) * 0.04);
         return float4(near, near, near, 1.0);
     }
+    // Shader complexity uses a per-program heat color, independent of texture,
+    // vertex paint and lighting. Keep the normal cutout and alpha coverage.
+    if (view == 7) return float4(draw.tint.rgb * alpha, alpha);
     if (view == 5) return float4(0.11, 0.045, 0.018, 0.11);
     float4x4 cv0 = fromColumns(draw.cascadeShadow[0], draw.cascadeShadow[1], draw.cascadeShadow[2], draw.cascadeShadow[3]);
     float4x4 cv1 = fromColumns(draw.cascadeShadow[4], draw.cascadeShadow[5], draw.cascadeShadow[6], draw.cascadeShadow[7]);

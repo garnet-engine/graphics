@@ -97,7 +97,8 @@ module Garnet::Graphics
       block.previous_model = previous_model || draw.previous_transform || draw.transform
       block.probe_grid = StaticArray[@probe_grid[0], @probe_grid[1], @probe_grid[2], flag(tangents)]
       tint = material.tint
-      block.tint = StaticArray[tint.red, tint.green, tint.blue, tint.alpha]
+      rgb = @debug_view.shader_complexity? ? ShaderComplexity3D.color(material.fragment_instructions) : tint
+      block.tint = StaticArray[rgb.red, rgb.green, rgb.blue, tint.alpha]
       block.material = StaticArray[material.alpha.value.to_f32, material.cutoff, material.unlit? ? 1_f32 : 0_f32, material.uv_set.to_f32]
       skin = draw.skin
       sets = uv_sets || (uvs ? 1 : 0)

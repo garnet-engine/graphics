@@ -1,4 +1,5 @@
 require "./draw"
+require "./shader_complexity3d"
 
 module Garnet::Graphics
   enum Alpha3D
@@ -115,6 +116,7 @@ module Garnet::Graphics
     getter parameter_size : Int32
     getter parameter_fields : Array(ShaderField)
     @spirv : Bytes
+    @complexity : ShaderComplexity3D::Counter
 
     def self.new(entry, parameters : P.class, *, metal : String? = nil, metal_ios : String? = nil,
                  glsl : String? = nil, essl : String? = nil, hlsl : String? = nil) forall P
@@ -137,12 +139,18 @@ module Garnet::Graphics
       raise ArgumentError.new("Shader parameter size must be a multiple of 16") unless parameter_size >= 0 && parameter_size % 16 == 0
       @name = entry.name
       @spirv = spirv.dup
+      @complexity = ShaderComplexity3D::Counter.new(@name, @spirv)
       @metal = metal || entry.metal
       @metal_ios = metal_ios || entry.metal_ios
       @metal_function = entry.metal_function
       @glsl = glsl || entry.glsl
       @essl = essl || entry.essl
       @hlsl = hlsl || (entry.responds_to?(:hlsl) ? entry.hlsl : "")
+    end
+
+    # Static instruction count for this entry in the embedded SPIR-V.
+    def instruction_count : Int32?
+      @complexity.count
     end
 
     def spirv : Bytes
@@ -422,6 +430,16 @@ module Garnet::Graphics
         raise ArgumentError.new("3D region must refer to the material's texture") unless @texture.not_nil!.resource.same?(atlas.texture.resource)
       end
       @cached_hash = compute_hash
+    end
+
+    # Unknown custom programs have no count, even when the debug renderer
+    # substitutes the stock program to draw them.
+    def fragment_instructions : Int32?
+      if custom = @program
+        custom.instruction_count
+      else
+        ShaderComplexity3D.standard
+      end
     end
 
     protected getter cached_hash : UInt64

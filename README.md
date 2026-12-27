@@ -559,6 +559,22 @@ the scene:
 - `Depth`: distance from the eye.
 - `Overdraw`: additive shading count, with depth testing off.
 - `ShadowCascades`: which cascaded-shadow cascade covers each pixel.
+- `ShaderComplexity` colors each mesh by its original fragment program's
+  static SPIR-V instruction count. Blue, cyan, green, yellow, orange and
+  red correspond to 0, 1,000, 2,000, 3,000, 4,000 and 6,000 or more
+  instructions. Gray means the entry could not be measured.
+
+Use `Material3D#fragment_instructions` for the exact count and
+`ShaderComplexity3D.color(count)` for the color. Counts use the embedded
+Vulkan entry on every renderer so the scale stays consistent across
+devices. They include every reachable helper body once, with no weighting
+for branch frequency or loop iterations. The first inspection caches a
+count per program. Normal rendering skips the analysis.
+
+Materials that share a fragment program get the same count even if their
+textures, uniforms and runtime branches differ. Transparency can blend
+the displayed colors. Use Overdraw to inspect overlapping layers and GPU
+timings to measure performance.
 
 Debug views draw every batch with the built-in mesh program and leave out
 outlines, edges, SSAO and planar reflections.
