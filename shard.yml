@@ -19,3 +19,6 @@ dependencies:
   garnet-color:
     github: garnet-engine/color
     branch: main
+  spirv:
+    github: garnet-engine/spirv.cr
+    branch: main

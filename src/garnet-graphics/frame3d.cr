@@ -38,6 +38,8 @@ module Garnet::Graphics
     # Albedo tinted by the cascaded shadow cascade that covers each pixel:
     # red, green and blue for cascades 0 to 2, grey outside every cascade.
     ShadowCascades
+    # Static fragment instruction count using ShaderComplexity3D stops.
+    ShaderComplexity
 
     # The draws' `options.w` uniform value.
     def uniform : Float32
