@@ -291,7 +291,21 @@ module Garnet::Graphics
     end
   end
 
+  # Sparse overrides for the four secondary samplers in garnet.mesh3d.
+  # A custom fragment may sample arbitrary color or data at these bindings.
+  # Keep them separate so switching back to built-in lighting always uses
+  # the validated PBR maps. Slot 0 remains Material3D#texture.
+  class ShaderMaps3D
+    getter slot3 : MaterialMap3D?, slot4 : MaterialMap3D?, slot5 : MaterialMap3D?, slot6 : MaterialMap3D?
+
+    def initialize(*, @slot3 = nil, @slot4 = nil, @slot5 = nil, @slot6 = nil)
+    end
+
+    def_equals_and_hash @slot3, @slot4, @slot5, @slot6
+  end
+
   struct PhysicalMaterial3D
+    getter shader_maps : ShaderMaps3D?
     getter metallic : Float32, roughness : Float32, emission : Garnet::Color
 
     getter metallic_roughness_map : MaterialMap3D?, normal_map : MaterialMap3D?,
@@ -300,7 +314,8 @@ module Garnet::Graphics
 
     def initialize(metallic : Number = 0_f32, roughness : Number = 0.5_f32, @emission = Garnet::Color::BLACK, *,
                    @metallic_roughness_map = nil, @normal_map = nil, @occlusion_map = nil,
-                   @emissive_map = nil, normal_scale : Number = 1_f32, occlusion_strength : Number = 1_f32)
+                   @emissive_map = nil, normal_scale : Number = 1_f32, occlusion_strength : Number = 1_f32,
+                   @shader_maps = nil)
       metallic, roughness = metallic.to_f32, roughness.to_f32
       normal_scale, occlusion_strength = normal_scale.to_f32, occlusion_strength.to_f32
       @metallic, @roughness, @normal_scale, @occlusion_strength = metallic, roughness, normal_scale, occlusion_strength
@@ -540,7 +555,11 @@ module Garnet::Graphics
 
     def physical_maps : Tuple(MaterialMap3D?, MaterialMap3D?, MaterialMap3D?, MaterialMap3D?)
       if style = physical
-        {style.metallic_roughness_map, style.normal_map, style.occlusion_map, style.emissive_map}
+        overrides = style.shader_maps if @program
+        {overrides.try(&.slot3) || style.metallic_roughness_map,
+         overrides.try(&.slot4) || style.normal_map,
+         overrides.try(&.slot5) || style.occlusion_map,
+         overrides.try(&.slot6) || style.emissive_map}
       else
         EMPTY_MAPS
       end
