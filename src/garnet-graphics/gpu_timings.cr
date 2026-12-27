@@ -26,16 +26,36 @@ module Garnet::Graphics
   # per run.
   class GPUTimings
     # Whether the renderer measures its passes.
-    property? enabled = false
+    @enabled = Atomic(Bool).new(false)
+
+    def enabled? : Bool
+      @enabled.get(:acquire)
+    end
+
+    def enabled=(value : Bool) : Bool
+      @enabled.set(value, :release)
+    end
+
+    @publication = Thread::Mutex.new
+
     # The passes of the most recently resolved frame, in submission order.
     getter latest = [] of GPUPassTiming
     # How many frames have resolved since measuring started.
     getter frames = 0_u64
 
-    # Replaces `#latest` with one resolved frame's *passes*. Renderers call this.
+    # Read both values together from a different thread. The pass array is
+    # shared, so treat it as read-only, as with `#latest`.
+    def snapshot : Tuple(UInt64, Array(GPUPassTiming))
+      @publication.synchronize { {@frames, @latest} }
+    end
+
+    # Transfers one resolved frame to the reader. Renderers must not
+    # modify *passes* after publishing it.
     def publish(passes : Array(GPUPassTiming)) : Nil
-      @latest = passes
-      @frames += 1
+      @publication.synchronize do
+        @latest = passes
+        @frames += 1
+      end
     end
 
     # The summed GPU time of `#latest`, in milliseconds.
@@ -45,13 +65,13 @@ module Garnet::Graphics
 
     # Drops `#latest`, for a renderer that stops measuring.
     def clear : Nil
-      @latest = [] of GPUPassTiming
+      @publication.synchronize { @latest = [] of GPUPassTiming }
     end
   end
 
   module DrawingRenderer
     # This renderer's per-pass GPU timings, or `nil` when the backend cannot
-    # measure them (OpenGL, whose timer queries are unreliable on macOS).
+    # measure them.
     def gpu_timings : GPUTimings?
       nil
     end

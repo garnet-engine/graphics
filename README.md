@@ -563,16 +563,30 @@ the scene:
 Debug views draw every batch with the built-in mesh program and leave out
 outlines, edges, SSAO and planar reflections.
 
-`renderer.gpu_timings` returns per-pass GPU times where the backend can
-measure them: Metal and Vulkan do; OpenGL returns `nil`.
+Set `frame.profile_label = "material.preview.17"` before recording a 3D
+view to give its color pass a distinct name in the frame dump. A label
+takes precedence over the enclosing UI pass hint. It follows a resized or
+jittered view. Auxiliary passes such as depth and velocity keep their own
+names. Use a different label for each measurement run to distinguish
+late results from a previous run.
+
+`renderer.gpu_timings` returns per-pass GPU times on supported devices.
+Desktop OpenGL uses the frame label for its timer query. Backends with
+independent naming may report only generic passes. Check for a matching
+label before attributing GPU time to a view.
 
 ```crystal
 if timings = renderer.gpu_timings
   timings.enabled = true
   # Later frames: the most recent resolved frame, a few frames behind.
-  timings.latest.each { |pass| puts "#{pass.name} #{pass.milliseconds.round(2)} ms" }
+  frame_number, passes = timings.snapshot
+  passes.each { |pass| puts "#{frame_number} #{pass.name} #{pass.milliseconds.round(2)} ms" }
 end
 ```
+
+`snapshot` pairs the resolution counter with its read-only pass array
+under one lock. A polling consumer can skip a counter it already saw.
+Clearing timings empties the latest result without resetting the counter.
 
 `renderer.frame_profiler` collects a structured `FrameDump` across every
 backend (OpenGL, Metal, Vulkan, D3D12) with per-pass render-target sizes,

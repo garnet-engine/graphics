@@ -709,6 +709,16 @@ module Garnet::Graphics
     getter eye : Garnet::Math::Vec3
     getter shadow : Shadow3D?
     getter output : Output3D
+    # Optional profiler name for this color view, even inside a larger UI
+    # pass. Derived auxiliary passes retain their own names.
+    getter profile_label : String?
+
+    def profile_label=(label : String?) : String?
+      raise ArgumentError.new("A profile label needs a color frame") if label && !output.color?
+      raise ArgumentError.new("A profile label cannot be blank") if label.try(&.blank?)
+      @profile_label = label
+    end
+
     # The view this frame shows (color frames only). See `DebugView3D`.
     getter debug_view : DebugView3D = DebugView3D::Lit
     # Multiplies every draw's `Material3D#outline_pixels`, so one set of
@@ -878,6 +888,7 @@ module Garnet::Graphics
     end
 
     private def copy_post_state_to(other : Frame3D) : Nil
+      other.profile_label = @profile_label if @profile_label
       other.previous_view_projection = @previous_view_projection
       other.previous_time = @previous_time
       other.probe_volume = @probe_volume
