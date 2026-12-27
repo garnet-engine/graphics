@@ -756,6 +756,24 @@ maps use linear channels. Roughness is green, metallic is blue, and
 occlusion is red. Normal maps use tangent-space RGB with a configurable
 XY scale. Emissive maps multiply the emissive color.
 
+Custom mesh fragments can use all five material samplers for images in any
+color space. Keep the primary texture on `Material3D#texture`. Pass a
+`ShaderMaps3D` to `PhysicalMaterial3D.new(shader_maps: ...)` to override
+individual secondary bindings. Each override is a `MaterialMap3D` with
+its own texture, sampler and UV set.
+
+| Override | Shader sampler |
+| --- | --- |
+| `slot3` | `metallicRoughnessMap` |
+| `slot4` | `normalMap` |
+| `slot5` | `occlusionMap` |
+| `slot6` | `emissiveMap` |
+
+Unassigned bindings keep the physical maps. Removing the custom fragment
+with `material.with_program(nil)` restores all of the validated PBR maps.
+A shader reading a binding as color must use a texture with the intended
+color space. The slot number has no effect on texture decoding.
+
 `DiffuseProbe3D.from_equirectangular(image)` builds an ambient cube
 from an environment image. Assign it through `Environment3D.new(diffuse_probe: probe)`.
 The probe illuminates the diffuse lobe of physical materials, using the

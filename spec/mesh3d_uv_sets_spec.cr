@@ -93,3 +93,38 @@ describe G::Material3D do
     expect_raises(ArgumentError, "UV set in 0...4, not -1") { G::MaterialMap3D.new(G::Drawing.white, uv_set: -1) }
   end
 end
+
+describe "Custom mesh texture bindings" do
+  it "overrides physical slots only while a fragment program is active" do
+    color = G::Texture.new(G::Image.new(1, 1, Bytes[180, 60, 120, 255]))
+    data = G::Texture.new(G::Image.new(1, 1, Bytes[128, 128, 255, 255], color_space: G::ColorSpace::Linear))
+    tint = G::MaterialMap3D.new(color, G::Sampler3D.trilinear, uv_set: 2)
+    normal = G::MaterialMap3D.new(data, uv_set: 1)
+    expect_raises(ArgumentError, /linear/) { G::PhysicalMaterial3D.new(normal_map: tint) }
+    overrides = G::ShaderMaps3D.new(slot3: tint, slot4: tint, slot5: tint, slot6: normal)
+    physical = G::PhysicalMaterial3D.new(normal_map: normal, shader_maps: overrides)
+    program = G::Fragment3D.new(G::Shaders::Mesh3D::MESH3D_FRAGMENT)
+    material = G::Material3D.new(texture: color, program: program, physical: physical)
+    material.physical_maps.should eq({tint, tint, tint, normal})
+    material.physical_uv_sets.should eq(StaticArray[2_f32, 2_f32, 2_f32, 1_f32])
+    material.with_texture(data).physical_maps.should eq(material.physical_maps)
+    fallback = material.with_program(nil)
+    fallback.physical_maps.should eq({nil, normal, nil, nil})
+    fallback.with_program(program).should eq(material)
+  end
+
+  it "keeps unassigned slots and compares the effective bindings when batching" do
+    program = G::Fragment3D.new(G::Shaders::Mesh3D::MESH3D_FRAGMENT)
+    map = G::MaterialMap3D.new(G::Drawing.white)
+    materials = [map, map, nil].map do |extra|
+      overrides = G::ShaderMaps3D.new(slot3: extra)
+      physical = G::PhysicalMaterial3D.new(emissive_map: map, shader_maps: overrides)
+      G::Material3D.new(program: program, physical: physical)
+    end
+    materials[0].physical_maps.should eq({map, nil, nil, map})
+    materials[0].should eq(materials[1])
+    materials[0].hash.should eq(materials[1].hash)
+    materials[0].should_not eq(materials[2])
+    materials[2].physical_maps.should eq({nil, nil, nil, map})
+  end
+end
