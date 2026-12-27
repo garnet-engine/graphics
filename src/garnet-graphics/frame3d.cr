@@ -987,9 +987,13 @@ module Garnet::Graphics
         next if style.alpha.translucent?
         value = draw.highlighted? ? 1_f32 : 0_f32
         tint = Garnet::Color.new(value, value, value, style.tint.alpha)
+        # The mask uses the stock fragment stage. Keep the original program
+        # association for vertex draws so physical_maps still resolves its
+        # sampler overrides, including displacement textures.
         material = Material3D.new(tint, style.texture, style.sampler, style.alpha, style.cutoff, true,
           style.double_sided?, style.region, outline_pixels: style.outline_pixels, outline_distance: style.outline_distance,
-          vertex: style.vertex, parameters: style.vertex.try { |stage| style.parameters if stage.parameter_size > 0 },
+          vertex: style.vertex, parameters: style.vertex ? style.parameters : nil,
+          physical: style.vertex ? style.physical : nil, program: style.vertex ? style.program : nil,
           uv_set: style.uv_set)
         Draw3D.new(draw.mesh, draw.transform, material: material, surface: draw.surface, skin: draw.skin,
           previous_transform: draw.previous_transform, morph_weights: draw.morph_weights)

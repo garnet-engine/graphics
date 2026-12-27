@@ -189,6 +189,25 @@ describe "Custom vertex programs across mesh passes" do
     fixed.for_view(view).should be(fixed)
   end
 
+  it "keeps vertex displacement maps in the silhouette for highlighted meshes and occluders" do
+    vertex = G::Vertex3D.new(G::Shaders::Mesh3D::MESH3D_VERTEX)
+    data = G::Texture.new(G::Image.new(1, 1, Bytes[0, 255, 255, 255], color_space: G::ColorSpace::Linear))
+    height = G::MaterialMap3D.new(data, G::Sampler3D.trilinear, uv_set: 2)
+    field = G::MaterialMap3D.new(data, uv_set: 1)
+    maps = G::ShaderMaps3D.new(slot3: field, slot6: height)
+    physical = G::PhysicalMaterial3D.new(normal_map: height, occlusion_map: field, shader_maps: maps)
+    program = G::Fragment3D.new(G::Shaders::Mesh3D::MESH3D_FRAGMENT)
+    style = G::Material3D.new(vertex: vertex, program: program, physical: physical)
+    draws = [true, false].map { |selected| G::Draw3D.new(G::Mesh3D::PLANE, material: style, highlighted: selected) }
+    draws << G::Draw3D.new(G::Mesh3D::PLANE, material: G::Material3D.new(physical: physical))
+    frame = G::Frame3D.new(draws, at(0), G::RenderTarget.new(8, 8), outline: G::Outline3D.new(Garnet::Color::WHITE))
+    mask = frame.outline_mask || fail "Expected a silhouette pass"
+    mask.map(&.material.physical_maps).first(2).each do |bound|
+      bound.should eq({field, height, field, height})
+    end
+    mask.to_a.last.material.physical.should be_nil
+  end
+
   it "keeps vertex parameters and the camera clock through auxiliary passes" do
     vertex = G::Vertex3D.new(G::Shaders::Mesh3D::MESH3D_VERTEX, G::Shaders::StylizedLit::StylizedLitParameters)
     material = G::Material3D.new(vertex: vertex)
