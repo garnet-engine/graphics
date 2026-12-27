@@ -128,3 +128,64 @@ describe "Custom mesh texture bindings" do
     materials[2].physical_maps.should eq({nil, nil, nil, map})
   end
 end
+
+describe "Scene color capture" do
+  it "isolates opaque and cutout geometry, excluding all readers and translucent draws" do
+    mesh = G::Mesh3D::PLANE
+    program = G::Fragment3D.new(G::Shaders::Mesh3D::MESH3D_FRAGMENT, reads_scene_color: true)
+    wall = G::Draw3D.new(mesh)
+    fence = G::Draw3D.new(mesh, material: G::Material3D.new(alpha: :cutout))
+    mist = G::Draw3D.new(mesh, material: G::Material3D.new(alpha: :blend))
+    lens = G::Draw3D.new(mesh, material: G::Material3D.new(program: program))
+    camera = Garnet::Math::Mat4.identity
+    target = G::RenderTarget.new(13, 21, msaa: 4)
+    G::Frame3D.new([wall, fence, mist], camera, target).scene_color_source.should be_nil
+    draws = [wall, mist, lens, fence]
+    G::Frame3D.new(draws, camera, target, debug_view: :albedo).scene_color_source.should be_nil
+    frame = G::Frame3D.new(draws, camera, target, Garnet::Color::WHITE)
+    frame.depth_frame.scene_color_source.should be_nil
+    frame.profile_label = "materials.preview"
+    source = frame.scene_color_source || fail "Missing opaque capture"
+    source.profile_label.should eq("scene.color_capture")
+    frame.profile_label.should eq("materials.preview")
+    source.to_a.should eq([wall, fence])
+    source.scene_color_source.should be_nil
+    source.view_projection.should eq(camera)
+    source.clear.should eq(frame.clear)
+    {source.target.width, source.target.height, source.msaa}.should eq({13, 21, 4})
+    frame.to_a.should eq(draws)
+  end
+
+  it "shares one snapshot while preserving other samplers, original draws and motion" do
+    program = G::Fragment3D.new(G::Shaders::Mesh3D::MESH3D_FRAGMENT, reads_scene_color: true)
+    detail = G::MaterialMap3D.new(G::Drawing.white)
+    physical = G::PhysicalMaterial3D.new(roughness: 0.25, shader_maps: G::ShaderMaps3D.new(slot3: detail))
+    glass = G::Material3D.new(program: program, physical: physical, texture: G::Drawing.white, alpha: :blend)
+    camera = Garnet::Math::Mat4.identity
+    draw = G::Draw3D.new(G::Mesh3D::PLANE, material: glass, highlighted: true, previous_transform: camera)
+    wall = G::Draw3D.new(G::Mesh3D::PLANE)
+    frame = G::Frame3D.new([draw, wall, draw], camera, G::RenderTarget.new(5, 5))
+    snapshot = G::Texture.new(G::Image.new(1, 1, Bytes[255, 128, 0, 255]))
+    first, middle, last = frame.with_scene_color(snapshot).to_a
+    first.material.should be(last.material)
+    middle.material.should be(wall.material)
+    first.highlighted?.should be_true
+    first.previous_transform.should eq(camera)
+    first.material.physical_maps[3].try(&.texture).should eq(snapshot)
+    first.material.physical_maps[0].should eq(detail)
+    first.material.texture.should eq(glass.texture)
+    first.material.physical.try(&.roughness).should eq(0.25_f32)
+    glass.physical_maps[3].should be_nil
+  end
+end
+
+describe "Scene depth programs" do
+  it "binds depth for blended readers and releases it when their program is removed" do
+    program = G::Fragment3D.new(G::Shaders::Mesh3D::MESH3D_FRAGMENT, reads_scene_depth: true)
+    expect_raises(ArgumentError, /translucent/) { G::Material3D.new(program: program) }
+    glass = G::Material3D.new(alpha: :blend, program: program)
+    glass.reads_scene_depth?.should be_true
+    glass.with_program(nil).reads_scene_depth?.should be_false
+    G::Material3D.new(alpha: :blend, reads_scene_depth: true).with_program(nil).reads_scene_depth?.should be_true
+  end
+end

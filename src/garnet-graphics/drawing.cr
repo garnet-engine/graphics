@@ -407,9 +407,7 @@ module Garnet::Graphics
 
       work_frame = scaled_work_frame(frame, upscaler, needs_upscale)
       scene_frame = jittered_work_frame(work_frame, taa)
-      image = profile_3d_pass(scene_frame) do
-        (scratch || has_post) ? render_scene_3d_transient(scene_frame) : render_scene_3d(scene_frame)
-      end
+      image = render_color_input_3d(scene_frame, scratch || has_post)
 
       if (outline = work_frame.outline) && (mask = work_frame.outline_mask)
         image = outline_3d(image, render_transient_3d(mask), work_frame.target, outline, scratch: scratch || has_post)
@@ -417,6 +415,31 @@ module Garnet::Graphics
 
       return image unless has_post
       apply_3d_post_passes(frame, work_frame, image, ssr, taa, motion_blur, needs_upscale ? upscaler : nil, scratch: scratch)
+    end
+
+    private def render_color_input_3d(frame, transient)
+      source = frame.scene_color_source
+      return render_profiled_scene_3d(frame, transient) unless source
+
+      # One transient image for the whole view. Use the same jitter, scale,
+      # shadow atlas and lighting for both passes, and run post only once.
+      previous = @__shared_shadow_inputs
+      with_shadow_atlas_scope do
+        if frame.shadow || !frame.shadows.empty?
+          shared = shadow_inputs_3d(frame)
+          @__shared_shadow_inputs = {frame.shadow, frame.shadows, shared}
+        end
+        snapshot = render_profiled_scene_3d(source, true)
+        render_profiled_scene_3d(frame.with_scene_color(snapshot), transient)
+      ensure
+        @__shared_shadow_inputs = previous
+      end
+    end
+
+    private def render_profiled_scene_3d(frame, transient)
+      profile_3d_pass(frame) do
+        transient ? render_scene_3d_transient(frame) : render_scene_3d(frame)
+      end
     end
 
     private def scaled_work_frame(frame : Frame3D, upscaler : Upscaler3D?, needs_upscale : Bool) : Frame3D

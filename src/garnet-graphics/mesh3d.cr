@@ -105,6 +105,9 @@ module Garnet::Graphics
   # input signature, which declares every varying so Direct3D links it to
   # `mesh3dVertex`.
   class Fragment3D
+    # Shader reserves binding 6 (emissiveMap) for the opaque scene.
+    getter? reads_scene_color : Bool
+    getter? reads_scene_depth : Bool
     # The entry point name, which Vulkan pipelines select in `#spirv`.
     getter name : String
     getter metal : String, metal_ios : String, metal_function : String
@@ -119,18 +122,18 @@ module Garnet::Graphics
     @complexity : ShaderComplexity3D::Counter
 
     def self.new(entry, parameters : P.class, *, metal : String? = nil, metal_ios : String? = nil,
-                 glsl : String? = nil, essl : String? = nil, hlsl : String? = nil) forall P
+                 glsl : String? = nil, essl : String? = nil, hlsl : String? = nil, reads_scene_color : Bool = false, reads_scene_depth : Bool = false) forall P
       fields = P::FIELDS.map { |field| ShaderField.new(field.name, field.type, field.offset, field.count, field.attributes) }
-      new(entry, P::SIZE, fields, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl)
+      new(entry, P::SIZE, fields, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl, reads_scene_color: reads_scene_color, reads_scene_depth: reads_scene_depth)
     end
 
     def self.new(entry, *, metal : String? = nil, metal_ios : String? = nil, glsl : String? = nil, essl : String? = nil,
-                 hlsl : String? = nil)
-      new(entry, 0, [] of ShaderField, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl)
+                 hlsl : String? = nil, reads_scene_color : Bool = false, reads_scene_depth : Bool = false)
+      new(entry, 0, [] of ShaderField, metal: metal, metal_ios: metal_ios, glsl: glsl, essl: essl, hlsl: hlsl, reads_scene_color: reads_scene_color, reads_scene_depth: reads_scene_depth)
     end
 
     protected def initialize(entry, @parameter_size : Int32, @parameter_fields : Array(ShaderField), *,
-                             metal : String?, metal_ios : String?, glsl : String?, essl : String?, hlsl : String?)
+                             metal : String?, metal_ios : String?, glsl : String?, essl : String?, hlsl : String?, @reads_scene_color : Bool = false, @reads_scene_depth : Bool = false)
       raise ArgumentError.new("#{entry.name} is a #{entry.stage} entry point, not a fragment one") unless entry.stage == :fragment
       spirv = entry.spirv
       if spirv.size < 20 || spirv.size % 4 != 0 || IO::ByteFormat::LittleEndian.decode(UInt32, spirv) != 0x07230203_u32
@@ -383,7 +386,12 @@ module Garnet::Graphics
     # World-space fade distance for soft depth-feathered blended draws; 0 disables built-in feathering.
     getter soft_depth : Float32
     # Whether this translucent draw binds the opaque scene depth texture for custom shaders or soft feathering.
-    getter? reads_scene_depth : Bool
+    @reads_scene_depth : Bool
+
+    def reads_scene_depth? : Bool
+      @reads_scene_depth || @program.try(&.reads_scene_depth?) || false
+    end
+
     # Whether this material writes to the depth buffer. Defaults to `!alpha.translucent?`.
     getter? depth_write : Bool
     # Whether `Renderer` automatically injects the frame's planar reflection texture into this material's base texture.
@@ -417,7 +425,7 @@ module Garnet::Graphics
       unless @soft_depth.finite? && @soft_depth >= 0
         raise ArgumentError.new("Expected a finite nonnegative soft depth fade distance")
       end
-      if @reads_scene_depth && !@alpha.translucent?
+      if reads_scene_depth? && !@alpha.translucent?
         raise ArgumentError.new("Scene depth sampling requires a translucent Alpha3D mode")
       end
       unless {tint.red, tint.green, tint.blue, tint.alpha, cutoff}.all?(&.finite?) &&
@@ -471,7 +479,7 @@ module Garnet::Graphics
         @outline_pixels == other.outline_pixels &&
         @outline_distance == other.outline_distance &&
         @soft_depth == other.soft_depth &&
-        @reads_scene_depth == other.reads_scene_depth? &&
+        @reads_scene_depth == other.@reads_scene_depth &&
         @depth_write == other.depth_write? &&
         @receives_planar_reflection == other.receives_planar_reflection? &&
         @uv_set == other.uv_set &&
@@ -530,10 +538,32 @@ module Garnet::Graphics
       end
     end
 
+    def reads_scene_color? : Bool
+      @program.try(&.reads_scene_color?) || false
+    end
+
+    # Only the transient color draw sees this override. Keep all ordinary
+    # PBR inputs for debug views and any later switch to the stock shader.
+    def with_scene_color(snapshot : MaterialMap3D) : self
+      return self unless reads_scene_color?
+      style = physical || PhysicalMaterial3D.new
+      maps = style.shader_maps
+      bound = ShaderMaps3D.new(slot3: maps.try(&.slot3), slot4: maps.try(&.slot4), slot5: maps.try(&.slot5), slot6: snapshot)
+      updated = PhysicalMaterial3D.new(style.metallic, style.roughness, style.emission,
+        metallic_roughness_map: style.metallic_roughness_map, normal_map: style.normal_map,
+        occlusion_map: style.occlusion_map, emissive_map: style.emissive_map, normal_scale: style.normal_scale,
+        occlusion_strength: style.occlusion_strength, shader_maps: bound)
+      self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
+        parameters: parameters, casts_shadow: casts_shadow?, physical: updated, outline_pixels: outline_pixels,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: @reads_scene_depth,
+        depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
+        lightmap: lightmap, vertex: vertex)
+    end
+
     def with_texture(texture : Texture) : self
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, program: program, parameters: parameters,
         casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
-        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: @reads_scene_depth,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
         lightmap: lightmap, vertex: vertex)
     end
@@ -542,7 +572,7 @@ module Garnet::Graphics
     def with_program(program : Fragment3D?, parameters : ShaderParameters? = nil) : self
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
-        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: @reads_scene_depth,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
         lightmap: lightmap, vertex: vertex)
     end
@@ -551,7 +581,7 @@ module Garnet::Graphics
     def with_vertex(vertex : Vertex3D?) : self
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
-        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: @reads_scene_depth,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
         lightmap: lightmap, vertex: vertex)
     end
@@ -561,7 +591,7 @@ module Garnet::Graphics
     def with_lightmap(lightmap : Lightmap3D?) : self
       self.class.new(tint, texture, sampler, alpha, cutoff, unlit?, double_sided?, region: region, program: program,
         parameters: parameters, casts_shadow: casts_shadow?, physical: physical, outline_pixels: outline_pixels,
-        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: reads_scene_depth?,
+        outline_distance: outline_distance, soft_depth: soft_depth, reads_scene_depth: @reads_scene_depth,
         depth_write: depth_write?, receives_planar_reflection: receives_planar_reflection?, uv_set: uv_set,
         lightmap: lightmap, vertex: vertex)
     end
@@ -994,6 +1024,19 @@ module Garnet::Graphics
     # Optional blend-shape weights matching `mesh.morph_targets`.
     getter morph_weights : Array(Float32)?
     getter? highlighted : Bool
+
+    # :nodoc:
+    # A screen-space image requires no mesh UVs. Retain the validated draw,
+    # including its pose and morph weights, without duplicating the streams.
+    def bind_scene_color(cache : Hash(Material3D, Material3D), snapshot : MaterialMap3D) : self
+      return self unless @material.reads_scene_color?
+      copy = self
+      copy.scene_color_material = cache[@material] ||= @material.with_scene_color(snapshot)
+      copy
+    end
+
+    protected def scene_color_material=(@material : Material3D)
+    end
 
     def initialize(mesh, transform = Garnet::Math::Mat4.identity, color : Garnet::Color = Garnet::Color::WHITE)
       unless color.alpha == 1_f32 && {color.red, color.green, color.blue}.all?(&.finite?)
