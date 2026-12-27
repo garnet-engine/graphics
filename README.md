@@ -647,6 +647,16 @@ vertex stage, alpha/depth state and textures. Write it once in
 and Vulkan) runs the same program. All fragments that blend must return
 premultiplied linear RGBA.
 
+For refraction, set `reads_scene_color: true` on the fragment program.
+The lit view renders one extra opaque and cutout pass, shown in the profiler
+as `scene.color_capture`. Readers share its pre-postprocessing texture at
+binding 6, so leave that map free. Sample with
+`emissiveMap.Sample(orientedUV(topLeftUV, draw.mapFlags.w))`.
+The snapshot excludes translucent draws and all scene color readers, so
+glass never samples itself. Views without readers skip the pass.
+For soft intersections, set `reads_scene_depth: true` on a blend or
+additive program. This requests opaque depth independently of color.
+
 ```slang
 // shaders/glow.slang
 import garnet.lighting;

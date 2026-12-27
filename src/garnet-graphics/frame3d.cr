@@ -961,6 +961,25 @@ module Garnet::Graphics
       @planar_reflection if debug_view.lit?
     end
 
+    # The background seen by refractive draws, before transparency and post
+    # processing. Never sample the active render target or another reader.
+    def scene_color_source : self?
+      return unless output.color? && debug_view.lit? && @draws.any?(&.material.reads_scene_color?)
+      draws = @draws.reject { |draw| draw.material.alpha.translucent? || draw.material.reads_scene_color? }
+      capture = with_target(RenderTarget.new(target.width, target.height, format: target.format, msaa: target.msaa))
+      capture.profile_label = "scene.color_capture"
+      capture.adopt_draws(draws)
+      capture
+    end
+
+    def with_scene_color(texture : Texture) : self
+      snapshot = MaterialMap3D.new(texture)
+      cache = {} of Material3D => Material3D
+      copy = with_target(target)
+      copy.adopt_draws(@draws.map(&.bind_scene_color(cache, snapshot)))
+      copy
+    end
+
     # Returns a copy of this frame with *texture* bound to every draw whose
     # material has `Material3D#receives_planar_reflection?`.
     def with_reflection_texture(texture : Texture) : self
