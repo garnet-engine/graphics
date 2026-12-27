@@ -629,7 +629,10 @@ The frame builder carries the camera eye and environment time into depth,
 normal, velocity and silhouette frames. Shadow faces use their light
 projection with the parent camera's eye and clock when a caster has a
 custom vertex program. Each backend still has to bind the vertex stage
-and its parameters for those passes.
+and its parameters for those passes. The silhouette pass keeps secondary
+texture bindings and sampler overrides for meshes with custom vertex programs.
+This keeps heightmap displacement aligned on highlighted meshes and the
+objects that occlude them. The mask still uses the built-in fragment stage.
 
 `Draw3D#intersects_clip?` keeps draws with custom vertex programs because
 the original bounds may no longer contain the rendered mesh. This can
