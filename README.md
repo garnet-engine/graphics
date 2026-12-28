@@ -556,6 +556,15 @@ the scene:
 - `Wireframe`: triangle edges in a flat color.
 - `Albedo`: unlit base color.
 - `Normals`: world-space shading normals.
+- `Roughness` and `Metallic` show the physical material factors multiplied
+  by the packed map's green and blue channels, respectively. Black is zero
+  and white is one.
+- `UVs` shows the fractional U and V of the base material's selected mesh
+  UV set as red and green. Coordinates repeat at integer boundaries.
+  This shows the mesh layout before atlas placement or backend UV flips.
+- `Occlusion` shows the indirect light multiplier after applying the map
+  and its strength. White indicates no attenuation.
+- `Emission` shows the emissive color multiplied by its map, before lighting.
 - `Depth`: distance from the eye.
 - `Overdraw`: additive shading count, with depth testing off.
 - `ShadowCascades`: which cascaded-shadow cascade covers each pixel.
@@ -577,7 +586,9 @@ the displayed colors. Use Overdraw to inspect overlapping layers and GPU
 timings to measure performance.
 
 Debug views draw every batch with the built-in mesh program and leave out
-outlines, edges, SSAO and planar reflections.
+outlines, edges, SSAO and planar reflections. The channel views preserve
+alpha cutouts and blending. They inspect the standard mesh inputs and
+cannot recover values computed inside a custom fragment program.
 
 Set `frame.profile_label = "material.preview.17"` before recording a 3D
 view to give its color pass a distinct name in the frame dump. A label

@@ -40,6 +40,15 @@ module Garnet::Graphics
     ShadowCascades
     # Static fragment instruction count using ShaderComplexity3D stops.
     ShaderComplexity
+    # Per-pixel physical values after applying the packed material map.
+    Roughness
+    Metallic
+    # Wrapped U and V from the mesh set selected by the base material.
+    UVs
+    # Indirect-light visibility after applying occlusion strength.
+    Occlusion
+    # Emissive color after applying the material's emission map.
+    Emission
 
     # The draws' `options.w` uniform value.
     def uniform : Float32

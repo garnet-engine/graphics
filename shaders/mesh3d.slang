@@ -115,7 +115,16 @@ float4 mesh3dFragment(Varyings input, bool front : SV_IsFrontFace) : SV_Target {
         mappedEmission *= emissiveMap.Sample(orientedUV(uvSet(input, mapUVSet(draw.mapFlags.w)), draw.mapFlags.w)).rgb;
     float3 albedo = texel.rgb * draw.tint.rgb * input.vertexColor.rgb;
     int debugView = int(draw.options.w + 0.5);
-    if (debugView != 0) return debugViewColor(debugView, albedo, normal, worldPosition, alpha);
+    if (debugView != 0) {
+        // Inspect the resolved material before lighting. UVs use the authored
+        // coordinate set, independent of atlas placement and backend orientation.
+        if (debugView == 8) return float4(float3(roughness * alpha), alpha);
+        if (debugView == 9) return float4(float3(metallic * alpha), alpha);
+        if (debugView == 10) return float4(float3(frac(uvSet(input, draw.material.w)), 0.2) * alpha, alpha);
+        if (debugView == 11) return float4(float3(ambientOcclusion * alpha), alpha);
+        if (debugView == 12) return float4(mappedEmission * alpha, alpha);
+        return debugViewColor(debugView, albedo, normal, worldPosition, alpha);
+    }
     float3 toEye = draw.environment[2].xyz - worldPosition;
     float3 eye = toEye * rsqrt(max(dot(toEye, toEye), 0.000001));
     float3 light = draw.environment[0].rgb;
