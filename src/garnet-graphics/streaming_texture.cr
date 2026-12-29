@@ -55,6 +55,9 @@ module Garnet::Graphics
     @whole_revision = 1_u64
     @dirty = Deque(Tuple(UInt64, PixelRect)).new
     @lock = Thread::Mutex.new
+    @io_surface : Pointer(Void) = Pointer(Void).null
+    @io_surface_plane : Int32 = 0
+    @io_surface_keepalive : Proc(Nil)? = nil
 
     # Most rectangle updates remembered for partial uploads.
     HISTORY = 64
@@ -66,8 +69,9 @@ module Garnet::Graphics
     # minified with a mip filter averages instead of aliasing. That costs a
     # mip generation per published frame on top of the upload.
     def initialize(width : Int32, height : Int32, *, color_space : ColorSpace = ColorSpace::SRGB,
-                   alpha_mode : AlphaMode = AlphaMode::Straight, mipmaps : Bool = false)
-      @info = ImageInfo.new(width, height, color_space: color_space, alpha_mode: alpha_mode)
+                   alpha_mode : AlphaMode = AlphaMode::Straight, mipmaps : Bool = false,
+                   format : ColorFormat = ColorFormat::RGBA8)
+      @info = ImageInfo.new(width, height, color_space: color_space, alpha_mode: alpha_mode, format: format)
       @front = Bytes.new(@info.row_stride * height)
       @back = Bytes.new(@info.row_stride * height)
       @texture = Texture.new(TextureResource.new(@info, StreamingSource.new(self), mipmaps: mipmaps))
@@ -120,9 +124,10 @@ module Garnet::Graphics
     def update(rect : PixelRect, pixels : Bytes, stride : Int32? = nil) : Nil
       upload = PixelUpload.new(@info, pixels, rect.x, rect.y, rect.width, rect.height, stride)
       row, pitch = upload.row, @info.row_stride
+      bpp = @info.format.bytes_per_pixel
       @lock.synchronize do
         rect.height.times do |y|
-          @front[(rect.y + y) * pitch + rect.x * 4, row].copy_from(pixels[y * upload.stride, row])
+          @front[(rect.y + y) * pitch + rect.x * bpp, row].copy_from(pixels[y * upload.stride, row])
         end
         @revision &+= 1
         if rect.area == width.to_i64 * height
@@ -144,8 +149,40 @@ module Garnet::Graphics
       publish
     end
 
+    # Publishes a zero-copy platform `IOSurface` plane (macOS/iOS) without copying
+    # pixels into the CPU back buffer. *owner* is retained until replaced so the
+    # backing `CVPixelBuffer` stays alive while the GPU reads it.
+    def update_iosurface(io_surface : Pointer(Void), plane : Int32 = 0, *, keepalive : Proc(Nil)? = nil) : Nil
+      @lock.synchronize do
+        @io_surface = io_surface
+        @io_surface_plane = plane
+        @io_surface_keepalive = keepalive
+        @revision &+= 1
+        @whole_revision = @revision
+        @dirty.clear
+      end
+    end
+
+    # Whether the most recently published frame is backed by a zero-copy `IOSurface`.
+    def has_iosurface? : Bool
+      @lock.synchronize { !@io_surface.null? }
+    end
+
+    # :nodoc:
+    # Renderer side: if a newer `IOSurface` revision was published since *uploaded*,
+    # yields `(io_surface, plane)` while holding the lock and returns the new revision.
+    def iosurface_since(uploaded : UInt64, & : Pointer(Void), Int32 ->) : UInt64
+      @lock.synchronize do
+        return uploaded if uploaded == @revision || @io_surface.null?
+        yield @io_surface, @io_surface_plane
+        @revision
+      end
+    end
+
     private def publish : Nil
       @lock.synchronize do
+        @io_surface = Pointer(Void).null
+        @io_surface_keepalive = nil
         @front, @back = @back, @front
         @revision &+= 1
         @whole_revision = @revision
