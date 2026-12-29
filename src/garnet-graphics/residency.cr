@@ -182,7 +182,8 @@ module Garnet::Graphics
         size = resource_residency.bytes_of(residency_key)
         released = case kind
                    when 0
-                     @textures.delete(key).try { |entry| release_cached_texture(entry.native); true }
+                     @textures.delete(key).try { |entry| release_cached_texture(entry.native); true } ||
+                       release_untracked_texture(_value)
                    when 1
                      @floats.delete(key).try { |entry| discard_cached_buffer(entry.handle); true }
                    when 2
@@ -249,6 +250,10 @@ module Garnet::Graphics
 
     private def collect_automatic : Nil
       collect
+    end
+
+    private def release_untracked_texture(value : ReleaseTarget) : Bool
+      false
     end
 
     private def resource_residency : Residency
