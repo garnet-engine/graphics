@@ -11,26 +11,35 @@ module Garnet::Graphics
     # clip-space transforms. When *ephemeral* is provided, newly synthesized
     # merged meshes are appended to it so renderers can release their GPU
     # buffers deterministically once the pass finishes.
-    def self.batch(draws : Array(Draw), ephemeral : Array(Mesh)? = nil) : Array(Draw)
+    def self.batch(
+      draws : Array(Draw),
+      ephemeral : Array(Mesh)? = nil,
+      output : Array(Draw)? = nil,
+    ) : Array(Draw)
       return draws if draws.size < 2
-      output = Array(Draw).new(draws.size)
+      dest = if buf = output
+               buf.clear
+               buf
+             else
+               Array(Draw).new(draws.size)
+             end
       index = 0
       while index < draws.size
         first = draws.unsafe_fetch(index)
         unless batchable?(first)
-          output << first
+          dest << first
           index += 1
           next
         end
         run_end, total_verts, total_indices = measure_run(draws, index, first)
         if run_end - index == 1
-          output << first
+          dest << first
         else
-          output << merge_run(draws, index, run_end, total_verts, total_indices, first, ephemeral)
+          dest << merge_run(draws, index, run_end, total_verts, total_indices, first, ephemeral)
         end
         index = run_end
       end
-      output
+      dest
     end
 
     private def self.batchable?(draw : Draw) : Bool
