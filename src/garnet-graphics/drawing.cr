@@ -1098,6 +1098,7 @@ module Garnet::Graphics
       mark = transient_targets.checkpoint
       output = nil.as(Texture?)
       draws = acquire_draw_list
+      batched_scratch = acquire_draw_list
       ephemeral = (@__ephemeral_batch_meshes ||= [] of Mesh)
       ephemeral_mark = ephemeral.size
       profiler = @__frame_profiler
@@ -1110,7 +1111,7 @@ module Garnet::Graphics
         if scratch && (passthrough = passthrough_surface_texture(draws, target))
           output = passthrough
         else
-          batched = DrawBatcher2D.batch(draws, ephemeral)
+          batched = DrawBatcher2D.batch(draws, ephemeral, batched_scratch)
           if profiler && pass_started
             pass_name = @__pass_hint || "2d"
             draw_count, instances, triangles = FrameProfiler.stats_for_2d(batched)
@@ -1133,6 +1134,7 @@ module Garnet::Graphics
         if profiler && !pass_alloc_popped
           profiler.pop_pass_alloc(pass_alloc_start)
         end
+        release_draw_list(batched_scratch)
         release_draw_list(draws)
         transient_targets.release_since(mark, keep: scratch ? output : nil)
       end
@@ -1159,13 +1161,15 @@ module Garnet::Graphics
     private def collapse_segment(draws : Array(Draw), target : RenderTarget, mark : Int32)
       ephemeral = (@__ephemeral_batch_meshes ||= [] of Mesh)
       ephemeral_mark = ephemeral.size
+      batched_scratch = acquire_draw_list
       begin
-        batched = DrawBatcher2D.batch(draws, ephemeral)
+        batched = DrawBatcher2D.batch(draws, ephemeral, batched_scratch)
         result = render_transient(batched, target)
         transient_targets.release_since(mark, keep: result)
         draws.clear
         draws << surface_draw(result)
       ensure
+        release_draw_list(batched_scratch)
         while ephemeral.size > ephemeral_mark
           release_ephemeral_mesh(ephemeral.pop)
         end
